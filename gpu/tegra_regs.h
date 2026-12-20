@@ -108,6 +108,12 @@ inline VkFormat SrgbToUnormAlias(VkFormat fmt) {
     return VK_FORMAT_UNDEFINED;
 }
 
+inline VkFormat UnormToSrgbAlias(VkFormat fmt) {
+    if (fmt == VK_FORMAT_R8G8B8A8_UNORM) return VK_FORMAT_R8G8B8A8_SRGB;
+    if (fmt == VK_FORMAT_B8G8R8A8_UNORM) return VK_FORMAT_B8G8R8A8_SRGB;
+    return VK_FORMAT_UNDEFINED;
+}
+
 inline bool RtVkFormatSupportsStorage(VkFormat fmt) {
     switch (fmt) {
     case VK_FORMAT_R8G8B8A8_SRGB:

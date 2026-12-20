@@ -23,6 +23,7 @@ enum class SurfaceViewVariant : uint8_t {
     CubeArray = 5,
     DepthArray = 6,
     VolMip = 7,
+    Srgb = 8,
 };
 
 struct SurfaceQuery {
@@ -73,14 +74,15 @@ bool SurfaceFmtCompatible(VkFormat slot_fmt, bool slot_is_srgb, VkFormat want_fm
 // Built once per frame after surface allocation; 100% lock-free read-only for all parallel workers.
 class ImageRegistry {
 public:
-    static constexpr uint8_t kFlagIsSrgb = 1u << 0;
-    static constexpr uint8_t kFlagHasUnorm = 1u << 1;
-    static constexpr uint8_t kFlagHasE5B9G9R9 = 1u << 2;
-    static constexpr uint8_t kFlagHasR32Uint = 1u << 3;
-    static constexpr uint8_t kFlagHasCube = 1u << 4;
-    static constexpr uint8_t kFlagHasCubeArray = 1u << 5;
-    static constexpr uint8_t kFlagHasDepthArray = 1u << 6;
-    static constexpr uint8_t kFlagSupportsStorage = 1u << 7;
+    static constexpr uint16_t kFlagIsSrgb = 1u << 0;
+    static constexpr uint16_t kFlagHasUnorm = 1u << 1;
+    static constexpr uint16_t kFlagHasE5B9G9R9 = 1u << 2;
+    static constexpr uint16_t kFlagHasR32Uint = 1u << 3;
+    static constexpr uint16_t kFlagHasCube = 1u << 4;
+    static constexpr uint16_t kFlagHasCubeArray = 1u << 5;
+    static constexpr uint16_t kFlagHasDepthArray = 1u << 6;
+    static constexpr uint16_t kFlagSupportsStorage = 1u << 7;
+    static constexpr uint16_t kFlagHasSrgb = 1u << 8;
 
     struct Entry {
         uint64_t gpu_va = 0;
@@ -99,7 +101,7 @@ public:
         uint32_t mip_offsets[8]{};
         uint16_t slot = 0;
         SurfaceKind kind = SurfaceKind::Rt;
-        uint8_t flags = 0;
+        uint16_t flags = 0;
         uint8_t mip_view_mask = 0;
     };
 
@@ -108,7 +110,8 @@ public:
 
     void AddRt(uint16_t slot, uint64_t gpu_va, uint32_t width, uint32_t height,
                VkFormat vk_fmt, bool is_srgb, uint64_t last_used_frame,
-               bool has_unorm, bool has_e5b9g9r9, bool has_r32_uint, bool supports_storage);
+               bool has_unorm, bool has_e5b9g9r9, bool has_r32_uint, bool supports_storage,
+               bool has_srgb = false);
 
     void AddDepth(uint16_t slot, uint64_t gpu_va, uint32_t width, uint32_t height,
                   uint32_t layers, uint32_t mip_levels, uint64_t layer_stride,

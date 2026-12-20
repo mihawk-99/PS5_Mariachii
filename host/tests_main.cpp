@@ -1437,6 +1437,34 @@ void TestImageRegistryAndGob() {
         q.tic_fmt = 0x08u; q.want_vk_fmt = VK_FORMAT_R8G8B8A8_UNORM; q.for_storage = true;
         CHECK(!reg.Find(q).matched, "non-storage RT matched for_storage=true");
     }
+    // A UNORM target sampled through an sRGB TIC gets its sRGB alias, so the sampler decodes.
+    {
+        ImageRegistry sreg;
+        sreg.Clear();
+        sreg.AddRt(4u, 0x50000000ull, 2560u, 1440u, VK_FORMAT_R8G8B8A8_UNORM, false, 100ull,
+                   false, false, true, true, true);
+        sreg.AddRt(5u, 0x51000000ull, 2560u, 1440u, VK_FORMAT_R8G8B8A8_UNORM, false, 100ull,
+                   false, false, true, true, false);
+        sreg.Finalize();
+        SurfaceQuery q{};
+        q.gpu_va = 0x50000000ull; q.width = 2560u; q.height = 1440u; q.tex_type = 1u;
+        q.tic_fmt = 0x08u; q.want_vk_fmt = VK_FORMAT_R8G8B8A8_SRGB; q.srgb = true;
+        const SurfaceMatch ms = sreg.Find(q);
+        CHECK(ms.matched && ms.slot == 4u && ms.view == SurfaceViewVariant::Srgb,
+              "ImageRegistry sRGB alias of a UNORM target failed");
+        q.want_vk_fmt = VK_FORMAT_R8G8B8A8_UNORM; q.srgb = false;
+        const SurfaceMatch mu = sreg.Find(q);
+        CHECK(mu.matched && mu.slot == 4u && mu.view == SurfaceViewVariant::Default,
+              "ImageRegistry UNORM target sampled as UNORM must keep its own view");
+        q.want_vk_fmt = VK_FORMAT_R8G8B8A8_SRGB; q.srgb = true; q.for_storage = true;
+        const SurfaceMatch mst = sreg.Find(q);
+        CHECK(mst.matched && mst.slot == 4u && mst.view == SurfaceViewVariant::Default,
+              "ImageRegistry storage access must not use the sRGB alias");
+        q.gpu_va = 0x51000000ull; q.for_storage = false;
+        const SurfaceMatch mn = sreg.Find(q);
+        CHECK(mn.matched && mn.slot == 5u && mn.view == SurfaceViewVariant::Default,
+              "ImageRegistry target without an sRGB view must keep its own view");
+    }
     // DepthArray + exclude_depth_va
     {
         SurfaceQuery q{};

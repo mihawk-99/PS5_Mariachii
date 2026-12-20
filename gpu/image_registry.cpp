@@ -128,7 +128,8 @@ void ImageRegistry::Clear() {
 
 void ImageRegistry::AddRt(uint16_t slot, uint64_t gpu_va, uint32_t width, uint32_t height,
                           VkFormat vk_fmt, bool is_srgb, uint64_t last_used_frame,
-                          bool has_unorm, bool has_e5b9g9r9, bool has_r32_uint, bool supports_storage) {
+                          bool has_unorm, bool has_e5b9g9r9, bool has_r32_uint, bool supports_storage,
+                          bool has_srgb) {
     if (gpu_va < 0x100000ull || width == 0u || height == 0u) return;
     Entry e{};
     e.gpu_va = gpu_va;
@@ -149,7 +150,8 @@ void ImageRegistry::AddRt(uint16_t slot, uint64_t gpu_va, uint32_t width, uint32
               (has_unorm ? kFlagHasUnorm : 0u) |
               (has_e5b9g9r9 ? kFlagHasE5B9G9R9 : 0u) |
               (has_r32_uint ? kFlagHasR32Uint : 0u) |
-              (supports_storage ? kFlagSupportsStorage : 0u);
+              (supports_storage ? kFlagSupportsStorage : 0u) |
+              (has_srgb ? kFlagHasSrgb : 0u);
     entries_.push_back(e);
 }
 
@@ -436,6 +438,10 @@ SurfaceMatch ImageRegistry::Find(const SurfaceQuery& q) const {
                     best_rt_view = SurfaceViewVariant::E5B9G9R9;
                 } else if (is_srgb && (q.for_storage || !q.srgb) && (e.flags & kFlagHasUnorm) != 0u) {
                     best_rt_view = SurfaceViewVariant::Unorm;
+                } else if (!is_srgb && !q.for_storage && q.srgb && tegra::IsVkFormatSrgb(q.want_vk_fmt) &&
+                           (e.flags & kFlagHasSrgb) != 0u) {
+                    // A UNORM target sampled through an sRGB TIC: the sampler decodes, as on the guest GPU.
+                    best_rt_view = SurfaceViewVariant::Srgb;
                 } else {
                     best_rt_view = SurfaceViewVariant::Default;
                 }
