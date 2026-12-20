@@ -424,6 +424,7 @@ void ParallelRecorder::DestroyRetiredRt(RetiredRtImg& rr) {
     if (rr.extra_view2) ctx_->DestroyImageView(ctx_->device, rr.extra_view2, nullptr);
     if (rr.extra_view1) ctx_->DestroyImageView(ctx_->device, rr.extra_view1, nullptr);
     if (rr.view_unorm) ctx_->DestroyImageView(ctx_->device, rr.view_unorm, nullptr);
+    if (rr.view_srgb) ctx_->DestroyImageView(ctx_->device, rr.view_srgb, nullptr);
     if (rr.view) ctx_->DestroyImageView(ctx_->device, rr.view, nullptr);
     if (rr.image) ctx_->DestroyImage(ctx_->device, rr.image, nullptr);
     FreeRtMemory(rr.mem, rr.arena_id, rr.arena_off, rr.arena_sz);
@@ -479,6 +480,7 @@ void ParallelRecorder::DestroyRtSlotImmediate(uint32_t s) {
     if (sl.view_r32_uint) ctx_->DestroyImageView(ctx_->device, sl.view_r32_uint, nullptr);
     if (sl.view_e5b9g9r9) ctx_->DestroyImageView(ctx_->device, sl.view_e5b9g9r9, nullptr);
     if (sl.view_unorm) ctx_->DestroyImageView(ctx_->device, sl.view_unorm, nullptr);
+    if (sl.view_srgb) ctx_->DestroyImageView(ctx_->device, sl.view_srgb, nullptr);
     if (sl.view) ctx_->DestroyImageView(ctx_->device, sl.view, nullptr);
     if (sl.image) ctx_->DestroyImage(ctx_->device, sl.image, nullptr);
     FreeRtMemory(sl.mem, sl.arena_id, sl.arena_off, sl.arena_sz);
@@ -492,6 +494,7 @@ void ParallelRecorder::RetireRtSlot(uint32_t s, uint64_t retire_frame) {
         RetiredRtImg rr{};
         rr.view = sl.view;
         rr.view_unorm = sl.view_unorm;
+        rr.view_srgb = sl.view_srgb;
         rr.image = sl.image;
         rr.mem = sl.mem;
         rr.retire_frame = retire_frame;
@@ -887,6 +890,7 @@ bool ParallelRecorder::EnsureRtSlotSize(uint32_t s, uint32_t w, uint32_t h, VkFo
         RetiredRtImg rr{};
         rr.view = sl.view;
         rr.view_unorm = sl.view_unorm;
+        rr.view_srgb = sl.view_srgb;
         rr.image = sl.image;
         rr.mem = sl.mem;
         rr.retire_frame = wsi_frames_presented_ + 1ull;
@@ -911,11 +915,13 @@ bool ParallelRecorder::EnsureRtSlotSize(uint32_t s, uint32_t w, uint32_t h, VkFo
     sl.view_r32_uint = VK_NULL_HANDLE;
     sl.view_e5b9g9r9 = VK_NULL_HANDLE;
     sl.view_unorm = VK_NULL_HANDLE;
+    sl.view_srgb = VK_NULL_HANDLE;
     sl.view = VK_NULL_HANDLE;
     sl.image = VK_NULL_HANDLE;
     sl.mem = VK_NULL_HANDLE;
     sl.tex = {};
     sl.tex_unorm = {};
+    sl.tex_srgb = {};
     sl.tex_e5b9g9r9 = {};
     sl.tex_r32_uint = {};
     sl.layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -932,6 +938,9 @@ bool ParallelRecorder::EnsureRtSlotSize(uint32_t s, uint32_t w, uint32_t h, VkFo
     const VkFormat unorm_alias = want_srgb ? tegra::SrgbToUnormAlias(slot_fmt) : VK_FORMAT_UNDEFINED;
     const VkFormat img_base_fmt = (want_srgb && unorm_alias != VK_FORMAT_UNDEFINED) ? unorm_alias : slot_fmt;
     const bool want_storage = tegra::RtVkFormatSupportsStorage(img_base_fmt);
+    // A UNORM 8-bit target can be sampled through an sRGB TIC; the image is already mutable (R32_UINT view).
+    const VkFormat srgb_alias = want_srgb ? VK_FORMAT_UNDEFINED : tegra::UnormToSrgbAlias(slot_fmt);
+    const bool want_srgb_view = (srgb_alias != VK_FORMAT_UNDEFINED) && want_r32;
     for (size_t ri = 0; ri < retired_rts_.size(); ++ri) {
         auto& rr = retired_rts_[ri];
         if (rr.retire_frame + 3ull <= cur_rt_frame &&
@@ -939,12 +948,14 @@ bool ParallelRecorder::EnsureRtSlotSize(uint32_t s, uint32_t w, uint32_t h, VkFo
             rr.width == w && rr.height == h && rr.vk_fmt == slot_fmt &&
             rr.is_srgb == want_srgb && rr.has_storage == want_storage &&
             (!want_srgb || rr.view_unorm != VK_NULL_HANDLE || tegra::SrgbToUnormAlias(slot_fmt) == VK_FORMAT_UNDEFINED) &&
+            (!want_srgb_view || rr.view_srgb != VK_NULL_HANDLE) &&
             (!want_e5 || rr.extra_view1 != VK_NULL_HANDLE) &&
             (!want_r32 || rr.extra_view2 != VK_NULL_HANDLE)) {
             sl.image = rr.image;
             sl.mem = rr.mem;
             sl.view = rr.view;
             sl.view_unorm = rr.view_unorm;
+            sl.view_srgb = rr.view_srgb;
             sl.view_e5b9g9r9 = rr.extra_view1;
             sl.view_r32_uint = rr.extra_view2;
             sl.arena_id = rr.arena_id;
@@ -963,6 +974,10 @@ bool ParallelRecorder::EnsureRtSlotSize(uint32_t s, uint32_t w, uint32_t h, VkFo
             if (sl.view_unorm != VK_NULL_HANDLE) {
                 sl.tex_unorm = sl.tex;
                 sl.tex_unorm.view = sl.view_unorm;
+            }
+            if (sl.view_srgb != VK_NULL_HANDLE) {
+                sl.tex_srgb = sl.tex;
+                sl.tex_srgb.view = sl.view_srgb;
             }
             if (sl.view_e5b9g9r9 != VK_NULL_HANDLE) {
                 sl.tex_e5b9g9r9 = sl.tex;
@@ -1195,6 +1210,16 @@ bool ParallelRecorder::EnsureRtSlotSize(uint32_t s, uint32_t w, uint32_t h, VkFo
             sl.tex_unorm = {};
             sl.tex_unorm.gpu_va = sl.rt_va; sl.tex_unorm.width = w; sl.tex_unorm.height = h;
             sl.tex_unorm.image = sl.image; sl.tex_unorm.memory = sl.mem; sl.tex_unorm.view = sl.view_unorm;
+        }
+    }
+    if (want_srgb_view) {
+        VkImageViewCreateInfo svci = ivci;
+        svci.pNext = ((ici.usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0u) ? &srgb_view_usage : nullptr;
+        svci.format = srgb_alias;
+        if (ctx_->CreateImageView(ctx_->device, &svci, nullptr, &sl.view_srgb) == VK_SUCCESS) {
+            sl.tex_srgb = {};
+            sl.tex_srgb.gpu_va = sl.rt_va; sl.tex_srgb.width = w; sl.tex_srgb.height = h;
+            sl.tex_srgb.image = sl.image; sl.tex_srgb.memory = sl.mem; sl.tex_srgb.view = sl.view_srgb;
         }
     }
     if (want_e5) {
@@ -2352,10 +2377,14 @@ const CachedTexture* ParallelRecorder::GetRtSwizzledView(RtSlot& r, SurfaceViewV
         view_fmt = (alias != VK_FORMAT_UNDEFINED) ? alias : r.vk_fmt;
         base_tex = &r.tex_unorm;
         eff_var = SurfaceViewVariant::Unorm;
+    } else if (variant == SurfaceViewVariant::Srgb && r.view_srgb != VK_NULL_HANDLE) {
+        view_fmt = tegra::UnormToSrgbAlias(r.vk_fmt);
+        base_tex = &r.tex_srgb;
+        eff_var = SurfaceViewVariant::Srgb;
     }
     const uint32_t norm = tegra::NormalizeTicSwizzleForFormat(swizzle_bits, view_fmt, false, tic_fmt);
     if (!want_2d_array && tegra::IsDefaultTicSwizzle(norm, view_fmt, false)) return base_tex;
-    const uint32_t key = norm | (static_cast<uint32_t>(eff_var) << 12) | (want_2d_array ? (1u << 15) : 0u);
+    const uint32_t key = norm | (static_cast<uint32_t>(eff_var) << 12) | (want_2d_array ? (1u << 16) : 0u);
     SwizzledViewTable* tbl = __atomic_load_n(&r.swiz_table, __ATOMIC_ACQUIRE);
     if (tbl != nullptr) {
         const uint32_t cnt = __atomic_load_n(&tbl->count, __ATOMIC_ACQUIRE);
