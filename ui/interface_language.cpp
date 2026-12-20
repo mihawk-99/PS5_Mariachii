@@ -64,6 +64,9 @@ constexpr InterfaceText tables[]{
     {
 #include "ui/locales/sv.inc"
     },
+    {
+#include "ui/locales/nl.inc"
+    },
 #undef LABEL
 };
 static_assert(std::size(tables) == kInterfaceCount);

@@ -35,6 +35,7 @@ inline constexpr InterfaceLanguage kInterfaceLanguages[]{
     {"hu", "hu", "Magyar", "Hungarian"},
     {"pt", "pt", "Português (Portugal)", "Portuguese (Portugal)"},
     {"sv", "se", "Svenska", "Swedish"},
+    {"nl", "nl", "Nederlands", "Dutch"},
 };
 inline constexpr unsigned kInterfaceCount = std::size(kInterfaceLanguages);
 inline constexpr unsigned SafeInterface(unsigned index) { return index < kInterfaceCount ? index : 0; }
