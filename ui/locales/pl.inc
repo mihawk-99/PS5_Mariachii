@@ -344,3 +344,6 @@ LABEL(clear_details, "Usunąć pobrane tytuły i grafiki dla wszystkich graczy?"
 LABEL(clear_resume, "Gry i zapisy pozostaną. Pobieranie wróci po ponownym otwarciu ekranu głównego.")
 LABEL(art_cleared, "Wyczyszczono pamięć grafik")
 LABEL(art_clear_failed, "Nie udało się usunąć części plików")
+LABEL(game_language, "Język gry")
+LABEL(language_auto, "Automatyczny")
+LABEL(game_language_hint, "Zmiana obowiązuje od następnego uruchomienia gry. Automatyczny używa domyślnego języka gry.")

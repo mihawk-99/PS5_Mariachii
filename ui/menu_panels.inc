@@ -133,13 +133,14 @@ void MenuPainter::Details() {
                  std::to_string(m.description_pages_), 20, accent, true, Right);
         }
     }
-    constexpr float bx = 1227, by = 317, panel = 589;
-    const float height = 58 + 82 * m.RowCount();
+    constexpr float bx = 1227, panel = 589;
+    const float by = 317 - 41 * std::max(0, m.RowCount() - 7), height = 58 + 82 * m.RowCount();
     r.DrawShadow(bx, by + 17, panel, height, 34, H(0x061834, .17f), 32);
     r.DrawRect(bx, by, panel, height, 34, paper, stroke, 1);
     const char* names[]{t->ready_to_launch ? words.play : words.refresh, words.saves, words.collections,
-                        words.art_gallery, words.controls, words.sort_library, words.refresh_library};
-    const Glyph icons[]{Pad, Clock, List, Display, Sliders, Sort, Grid};
+                        words.art_gallery, words.controls, words.game_language, words.sort_library,
+                        words.refresh_library};
+    const Glyph icons[]{Pad, Clock, List, Display, Sliders, Keyboard, Sort, Grid};
     for (int i = 0; i < m.RowCount(); ++i) {
         const float y = by + 71 + i * 82;
         const bool focus = m.row_ == i;
@@ -147,7 +148,11 @@ void MenuPainter::Details() {
         if (focus) r.DrawRect(bx + 29, y - 35, panel - 58, 70, 22, button);
         if (!i && t->ready_to_launch) r.DrawIcon(UiIcon::Play, bx + 72, y, 34, col);
         else Icon(i ? icons[i] : Grid, bx + 72, y, 30, col);
-        Text(bx + 112, y, names[i], 25, col, focus, Left, panel - 193);
+        if (i == 5) {
+            Text(bx + panel - 80, y, GameLanguageName(c.LanguageFor(t->Identity()), words), 20,
+                 focus ? col : muted, false, Right, 170);
+            Text(bx + 112, y, names[i], 25, col, focus, Left, panel - 373);
+        } else Text(bx + 112, y, names[i], 25, col, focus, Left, panel - 193);
         Icon(ChevronRight, bx + panel - 63, y, 22, col.WithAlpha(.77f));
     }
     float end = Hint(1816, 1019, UiIcon::Circle, words.back);

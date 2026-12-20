@@ -230,10 +230,23 @@ MenuAction Menu::DetailsInput(const MenuInput& in) {
         case 2: OpenShelves(true); break;
         case 3: OpenArtwork(); break;
         case 4: controls_from_game_ = true; GoTo(Page::Controls); break;
-        case 5: GoTo(Page::Sort, int(cfg_.sort_mode)); break;
-        case 6: return MenuAction::Refresh;
+        case 5: OpenGameLanguage(); break;
+        case 6: GoTo(Page::Sort, int(cfg_.sort_mode)); break;
+        case 7: return MenuAction::Refresh;
     }
     return none;
+}
+
+void Menu::OpenGameLanguage() {
+    if (!Selected()) return;
+    // An unknown language list offers every language. The guest falls back to its own order.
+    const uint32_t supported = Selected()->languages;
+    language_rows_ = {-1};
+    for (int slot = 0; slot < int(MariachiiConfig::kGameLanguageSlots); ++slot)
+        if (!supported || (supported >> slot) & 1u) language_rows_.push_back(slot);
+    const auto chosen = std::find(language_rows_.begin(), language_rows_.end(),
+                                  cfg_.LanguageFor(Selected()->Identity()));
+    GoTo(Page::GameLanguage, chosen == language_rows_.end() ? 0 : int(chosen - language_rows_.begin()));
 }
 
 void Menu::OpenPlayers(bool from_settings) {

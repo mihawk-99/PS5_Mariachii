@@ -344,3 +344,6 @@ LABEL(clear_details, "全員分のダウンロード済みのゲーム名と画�
 LABEL(clear_resume, "ゲームとセーブデータは残ります。次にホームを開くとダウンロードが再開します。")
 LABEL(art_cleared, "画像キャッシュを消去しました")
 LABEL(art_clear_failed, "一部のファイルを削除できませんでした")
+LABEL(game_language, "ゲームの言語")
+LABEL(language_auto, "自動")
+LABEL(game_language_hint, "次にゲームを起動したときに反映されます。「自動」ではゲームの標準言語を使います。")

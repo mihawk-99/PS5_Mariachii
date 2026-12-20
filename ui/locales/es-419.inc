@@ -344,3 +344,6 @@ LABEL(clear_details, "¿Borrar los títulos e imágenes descargados de todos los
 LABEL(clear_resume, "Se conservan juegos y partidas. Las descargas se reanudan al volver a Inicio.")
 LABEL(art_cleared, "Caché de imágenes vaciada")
 LABEL(art_clear_failed, "No se pudieron borrar algunos archivos")
+LABEL(game_language, "Idioma del juego")
+LABEL(language_auto, "Automático")
+LABEL(game_language_hint, "Se aplica la próxima vez que inicies el juego. Automático usa el idioma predeterminado del juego.")

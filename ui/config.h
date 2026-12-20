@@ -45,10 +45,21 @@ struct ArtChoice {
     std::string key, logo, background;
 };
 
+// The in-game language chosen for one game, as a control-data language slot.
+struct GameLanguage {
+    std::string key;
+    unsigned slot = 0;
+};
+
+inline constexpr unsigned kGameLanguageCount = std::size(kGameLanguageNames);
+
 struct MariachiiConfig {
     static constexpr unsigned kPlayers = 8;
     static constexpr unsigned kThemes = 7;
     static constexpr unsigned kMaxCollections = 32;
+    // Language slots the guest settings service can name (control-data order).
+    static constexpr unsigned kGameLanguageSlots = 16;
+    static_assert(kGameLanguageCount == kGameLanguageSlots);
     std::string data_root = "/data/mariachii";
     unsigned profile = 0;
     bool profile_ready = true; // False until a damaged player selection is explicitly resolved.
@@ -67,6 +78,10 @@ struct MariachiiConfig {
     bool MigrateGame(const std::string& old_key, const std::string& key);
     const ArtChoice* Choice(const std::string& key) const;
     void ChooseArt(ArtChoice choice);
+    std::vector<GameLanguage> game_languages;
+    // Returns the chosen slot, or -1 when the game follows its own automatic choice.
+    int LanguageFor(const std::string& key) const;
+    void ChooseLanguage(const std::string& key, int slot);
     void ApplyPreset(unsigned preset);
     unsigned Preset() const;
     // Performance Overlay

@@ -344,3 +344,6 @@ LABEL(clear_details, "모든 플레이어의 다운로드한 이름과 이미지
 LABEL(clear_resume, "게임과 저장 데이터는 유지됩니다. 홈을 다시 열면 다운로드가 재개됩니다.")
 LABEL(art_cleared, "이미지 캐시를 지웠습니다")
 LABEL(art_clear_failed, "일부 파일을 지우지 못했습니다")
+LABEL(game_language, "게임 언어")
+LABEL(language_auto, "자동")
+LABEL(game_language_hint, "다음에 게임을 시작할 때 적용됩니다. 자동은 게임의 기본 언어를 사용합니다.")

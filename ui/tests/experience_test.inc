@@ -245,6 +245,7 @@ void TestExperience(Surface& surface, ui::UiRenderer& renderer) {
             "of stars for a map to an abandoned observatory. Visit after sundown to see the whole valley "
             "by candlelight. A second player can join the journey and help ring the bells along the way.";
         g.version = "1.2.0";
+        g.languages = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4); // en-US, ja, fr, de
         g.updates = 2;
         g.addons = 1;
         lib.Entries().push_back(g);
@@ -382,6 +383,21 @@ void TestExperience(Surface& surface, ui::UiRenderer& renderer) {
     shot(Page::Options, "details");
     press({7});
     shot(Page::Options, "details_more");
+    // Game language lists Automatic and the game's own languages. The choice belongs to this game.
+    const auto chosen = menu.Selected()->Identity();
+    press({13, 13, 13, 13, 13, 0});
+    Require(menu.Current() == Page::GameLanguage && cfg.LanguageFor(chosen) < 0, "open game language");
+    press({13, 13, 13});
+    shot(Page::GameLanguage, "game_language");
+    press({0});
+    Require(menu.Current() == Page::Options && cfg.LanguageFor(chosen) == 3 && cfg.game_languages.size() == 1,
+            "choose French for one game");
+    shot(Page::Options, "details_language");
+    press({0, 1});
+    Require(menu.Current() == Page::Options && cfg.LanguageFor(chosen) == 3, "Circle keeps the language");
+    press({0, 12, 12, 12, 0});
+    Require(cfg.LanguageFor(chosen) < 0 && cfg.game_languages.empty(), "Automatic removes the choice");
+    press({12, 12, 12, 12, 12});
 
     SaveStore store(cfg.ProfileRoot(), 100);
     fs::create_directories(store.LivePath());

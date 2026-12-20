@@ -536,3 +536,62 @@ int RunLocalContentSelfTest() {
     if (!ok) std::fprintf(stderr, "FAIL: local inventory and purchase event state\n");
     return ok ? 0 : 1;
 }
+
+// The language a player chooses for one game reaches the settings service and the desired language.
+int RunGameLanguageSelfTest() {
+    std::vector<uint8_t> guest_ram(0x100000, 0);
+    constexpr uint64_t kTlsVa = 0x80000;
+    constexpr uint64_t kBufVa = 0x90000;
+    auto ipc = std::make_unique<kernel::IpcHle>();
+    ipc->Init(guest_ram.data(), nullptr, nullptr, nullptr, nullptr);
+    gpu::DebugControlState dbg{};
+    ipc->SetDebugState(&dbg);
+    std::memcpy(guest_ram.data() + kBufVa, "sm:", 4);
+    uint32_t sm_h = 0u;
+    if (ipc->ConnectToNamedPort(&sm_h, kBufVa) != 0 || sm_h == 0u) {
+        std::fprintf(stderr, "FAIL: ConnectToNamedPort(sm:) failed\n");
+        return 1;
+    }
+    uint32_t* tls = reinterpret_cast<uint32_t*>(guest_ram.data() + kTlsVa);
+    uint32_t name[2]{};
+    std::memcpy(name, "set", 3);
+    BuildCmifReq(tls, 1u /*GetService*/, name, 2);
+    ipc->SendSyncRequest(sm_h, kTlsVa);
+    const uint32_t set_h = ReadMoveHandle(tls);
+    if (set_h == 0u) {
+        std::fprintf(stderr, "FAIL: failed to open set\n");
+        return 1;
+    }
+    auto code = [&](uint32_t cmd, uint32_t arg) -> std::string {
+        BuildCmifReq(tls, cmd, &arg, 1);
+        if (ipc->SendSyncRequest(set_h, kTlsVa) != 0 || ReadSfcoWord(tls, 2) != 0u) return "error";
+        const uint32_t words[2] = {ReadSfcoWord(tls, 4), ReadSfcoWord(tls, 5)};
+        char text[9]{};
+        std::memcpy(text, words, 8);
+        return text;
+    };
+    auto pack = [](const char* s) {
+        uint64_t v = 0;
+        std::memcpy(&v, s, std::strlen(s));
+        return v;
+    };
+    using kernel::IpcHle;
+    bool ok = code(0, 0) == "en-US" && code(2, 2) == "fr" && code(2, 12) == "en-GB" && code(2, 99) == "en-US";
+    ipc->SetPreferredLanguage(3);
+    ok &= code(0, 0) == "fr" && code(2, 0) == "ja";
+    ipc->SetPreferredLanguage(42);
+    ok &= code(0, 0) == "en-US";
+    const uint32_t europe = (1u << 1) | (1u << 2) | (1u << 3); // en-GB, ja, fr
+    ok &= IpcHle::ResolveDesiredLanguageCode(europe) == pack("en-GB") &&
+          IpcHle::ResolveDesiredLanguageCode(europe, 3) == pack("fr") &&
+          IpcHle::ResolveDesiredLanguageCode(europe, 4) == pack("en-GB") &&
+          IpcHle::ResolveDesiredLanguageCode(0u, 13) == pack("zh-Hant") &&
+          IpcHle::ResolveDesiredLanguageCode(0u, -1) == pack("en-US");
+    ipc->Shutdown();
+    if (!ok) {
+        std::fprintf(stderr, "FAIL: chosen game language not reported to the guest\n");
+        return 1;
+    }
+    std::printf("PASS: chosen game language reaches GetLanguageCode and GetDesiredLanguage\n");
+    return 0;
+}

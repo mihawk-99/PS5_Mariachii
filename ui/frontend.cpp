@@ -40,6 +40,7 @@ LaunchSelection Choose(const TitleEntry& entry, const MariachiiConfig& cfg) {
     sel.cover_tex_id = entry.cover_tex_id;
     sel.quit_hotkey = cfg.quit_hotkey;
     sel.interface_language = cfg.interface_language;
+    sel.game_language = cfg.LanguageFor(entry.Identity());
     sel.dark = cfg.dark;
     std::memcpy(sel.accent_a, entry.accent_a, sizeof(sel.accent_a));
     std::memcpy(sel.accent_b, entry.accent_b, sizeof(sel.accent_b));

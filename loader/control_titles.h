@@ -14,6 +14,7 @@ namespace mariachii::loader {
 // Retain the English catalog key independently of the chosen display language.
 struct ControlTitles {
     std::string title, publisher, version;
+    uint32_t languages = 0; // NACP SupportedLanguageFlag
     static std::string DisplayVersion(const uint8_t* data, size_t bytes) {
         if (bytes < 0x3070) return {};
         std::string_view v(reinterpret_cast<const char*>(data + 0x3060), 16);

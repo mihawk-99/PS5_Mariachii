@@ -335,6 +335,15 @@ void TestConfiguration() {
     cfg.interface_language = InterfaceIndex("fr");
     cfg.anisotropy_mode = 2;
     cfg.dark = true;
+    cfg.ChooseLanguage("@0100000000010000", 3);
+    cfg.ChooseLanguage("@0100000000020000", 15);
+    cfg.ChooseLanguage("@0100000000020000", -1);
+    cfg.ChooseLanguage("bad|key", 2);
+    cfg.ChooseLanguage("@0100000000030000", int(MariachiiConfig::kGameLanguageSlots));
+    cfg.ChooseLanguage("old-folder", 9);
+    Require(cfg.game_languages.size() == 2 && cfg.MigrateGame("old-folder", "@0100000000040000") &&
+                cfg.LanguageFor("old-folder") < 0 && cfg.LanguageFor("@0100000000040000") == 9,
+            "game languages follow the library key and reject invalid choices");
     Require(cfg.Save(path.c_str()), "save");
     FILE* saved = std::fopen(path.c_str(), "rb");
     Require(saved != nullptr, "read back preferences");
@@ -350,6 +359,9 @@ void TestConfiguration() {
                 restored.music_track == 2 && restored.sound_volume == 35 &&
                 !restored.download_artwork && restored.interface_language == InterfaceIndex("fr") && restored.CatalogLanguage() == 3 && restored.anisotropy_mode == 2,
             "restore");
+    Require(restored.game_languages.size() == 2 && restored.LanguageFor("@0100000000010000") == 3 &&
+                restored.LanguageFor("@0100000000040000") == 9 && restored.LanguageFor("@0100000000020000") < 0,
+            "each game keeps its own language");
     for (uint32_t id = 0; id < kAvatarCount; ++id) {
         cfg.avatar = id;
         Require(cfg.Save(path.c_str()) && restored.Load(path.c_str()) && restored.avatar == id,

@@ -50,6 +50,8 @@ When Home has no games, it displays setup instructions on a plain background. Pu
 
 Open **Settings → Language** or press Triangle on empty Home. Use the directional buttons to highlight a language. Cross applies it to menus and available game titles together. Circle cancels. English is the default. The grid follows the 20 most common gaming languages in the November 2026 [Steam survey](https://store.steampowered.com/hwsurvey/?l=english). Each language has a native name, an English label and a regional flag.
 
+To play a game in another language, select it, press Square and choose **Game language**. The list shows **Automatic** and the languages the game declares. Cross saves the choice for that game and the current player. The game uses it the next time it starts. **Automatic** picks American English when the game offers it, then British English, then the game's first language.
+
 The footers display GitHub and X credits. The QR code on the About screen is for GitHub. All credits are display-only on the console.
 
 ## Music and sounds

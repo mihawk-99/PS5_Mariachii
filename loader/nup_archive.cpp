@@ -332,6 +332,7 @@ bool NupArchive::ProbeMetadata(const char* path, NupMetadata& out, DisplayImages
     }
     unsigned metadata_blocks = 0;
     uint32_t display_revision = 0;
+    uint32_t languages_revision = 0;
     for (const auto& pkg : pkgs) {
         if (pkg.kind == kPkgUpdate && (!base || !pkg.title_id || pkg.title_id == base || pkg.title_id == base + 0x800)) {
             ++out.updates;
@@ -393,6 +394,12 @@ bool NupArchive::ProbeMetadata(const char* path, NupMetadata& out, DisplayImages
                         if (!version.empty()) {
                             out.display_version = std::move(version);
                             display_revision = pr.version;
+                        }
+                    }
+                    if (want_kind != kPkgAddon && pr.version >= languages_revision) {
+                        if (const uint32_t mask = ControlTitles::SupportedLanguages(payload, tlv_sz)) {
+                            out.supported_languages = mask;
+                            languages_revision = pr.version;
                         }
                     }
                 } else if (tlv_type == kMetaIcon && out.icon_bytes.empty() && tlv_sz > 0) {

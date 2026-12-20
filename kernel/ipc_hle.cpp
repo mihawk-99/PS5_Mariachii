@@ -1778,33 +1778,63 @@ void IpcHle::EnsurePlFontsLoaded() {
                   pl_font_bytes_.size(), pl_builtin_font_mem_size_);
 }
 
-uint64_t IpcHle::ResolveDesiredLanguageCode(uint32_t supported_languages) {
-    // Horizon OS NACP SupportedLanguage bit order (offset 0x302C):
-    // 0=en-US, 1=en-GB, 2=ja, 3=fr, 4=de, 5=es-419, 6=es, 7=it, 8=nl,
-    // 9=fr-CA, 10=pt, 11=ru, 12=ko, 13=zh-Hant, 14=zh-Hans, 15=pt-BR.
-    static constexpr const char* kNacpLangCodes[16] = {
-        "en-US", "en-GB", "ja", "fr", "de", "es-419", "es", "it",
-        "nl", "fr-CA", "pt", "ru", "ko", "zh-Hant", "zh-Hans", "pt-BR",
-    };
-    auto pack = [](const char* s) -> uint64_t {
-        uint64_t v = 0ull;
-        for (size_t i = 0; i < 8u && s[i] != '\0'; ++i) {
-            v |= static_cast<uint64_t>(static_cast<uint8_t>(s[i])) << (i * 8u);
-        }
-        return v;
-    };
+namespace {
+
+// Horizon OS NACP SupportedLanguage bit order (offset 0x302C).
+constexpr const char* kNacpLangCodes[16] = {
+    "en-US", "en-GB", "ja", "fr", "de", "es-419", "es", "it",
+    "nl", "fr-CA", "pt", "ru", "ko", "zh-Hant", "zh-Hans", "pt-BR",
+};
+
+uint64_t PackLanguageCode(const char* s) {
+    uint64_t v = 0ull;
+    for (size_t i = 0; i < 8u && s[i] != '\0'; ++i) {
+        v |= static_cast<uint64_t>(static_cast<uint8_t>(s[i])) << (i * 8u);
+    }
+    return v;
+}
+
+bool ValidLanguageSlot(int slot) { return slot >= 0 && slot < 16; }
+
+} // namespace
+
+void IpcHle::SetPreferredLanguage(int slot) {
+    preferred_language_ = ValidLanguageSlot(slot) ? slot : -1;
+    if (preferred_language_ >= 0) {
+        platform::Log("am: game language chosen by the player: \"%s\"", kNacpLangCodes[preferred_language_]);
+    }
+}
+
+uint64_t IpcHle::ResolveDesiredLanguageCode(uint32_t supported_languages, int preferred) {
+    if (ValidLanguageSlot(preferred) &&
+        (supported_languages == 0u || (supported_languages & (1u << preferred)) != 0u)) {
+        return PackLanguageCode(kNacpLangCodes[preferred]);
+    }
     if (supported_languages == 0u || (supported_languages & (1u << 0)) != 0u) {
-        return pack("en-US");
+        return PackLanguageCode("en-US");
     }
     if ((supported_languages & (1u << 1)) != 0u) {
-        return pack("en-GB");
+        return PackLanguageCode("en-GB");
     }
     for (uint32_t i = 0u; i < 16u; ++i) {
         if ((supported_languages & (1u << i)) != 0u) {
-            return pack(kNacpLangCodes[i]);
+            return PackLanguageCode(kNacpLangCodes[i]);
         }
     }
-    return pack("en-US");
+    return PackLanguageCode("en-US");
+}
+
+uint64_t IpcHle::SystemLanguageCode(int preferred) {
+    return PackLanguageCode(ValidLanguageSlot(preferred) ? kNacpLangCodes[preferred] : "en-US");
+}
+
+uint64_t IpcHle::MakeLanguageCode(uint32_t language) {
+    // nn::settings::Language order.
+    static constexpr const char* kSettingsLangCodes[18] = {
+        "ja", "en-US", "fr", "de", "it", "es", "zh-CN", "ko", "nl",
+        "pt", "ru", "zh-TW", "en-GB", "fr-CA", "es-419", "zh-Hans", "zh-Hant", "pt-BR",
+    };
+    return PackLanguageCode(language < 18u ? kSettingsLangCodes[language] : "en-US");
 }
 
 void IpcHle::MountNupArchive(const loader::NupArchive* nup) {
@@ -1816,7 +1846,7 @@ void IpcHle::MountNupArchive(const loader::NupArchive* nup) {
         }
         if (nup_->Selected().supported_languages != 0u) {
             supported_languages_ = nup_->Selected().supported_languages;
-            const uint64_t code = ResolveDesiredLanguageCode(supported_languages_);
+            const uint64_t code = ResolveDesiredLanguageCode(supported_languages_, preferred_language_);
             char cstr[9]{};
             std::memcpy(cstr, &code, 8u);
             platform::Log("am: NUP supported_languages=0x%08x -> desired=\"%s\"",
@@ -6905,8 +6935,8 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
                 WriteCmifResponse(tls, kResultSuccess, 0, neg1, 2, true);
                 return kResultSuccess;
             }
-            if (cmd_id == 21) { // GetDesiredLanguage (intersect system en-US with NACP SupportedLanguageFlag)
-                const uint64_t code = ResolveDesiredLanguageCode(supported_languages_);
+            if (cmd_id == 21) { // GetDesiredLanguage (system language, else the NACP SupportedLanguageFlag order)
+                const uint64_t code = ResolveDesiredLanguageCode(supported_languages_, preferred_language_);
                 const uint32_t lang[2] = {static_cast<uint32_t>(code & 0xFFFFFFFFull),
                                           static_cast<uint32_t>(code >> 32)};
                 WriteCmifResponse(tls, kResultSuccess, 0, lang, 2, true);
@@ -7301,8 +7331,10 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
             WriteCmifResponse(tls, kResultSuccess, 0, nullptr, 0, is_domain);
             return kResultSuccess;
         }
-        // cmd 0: GetLanguageCode -> "en-US\0\0\0"
-        const uint32_t lang[2] = {0x552d6e65u, 0x00000053u};
+        // set cmd 2: MakeLanguageCode(Language); every other command answers GetLanguageCode.
+        const bool make = cmd_id == 2 && std::strcmp(handle_name_[slot], "set") == 0;
+        const uint64_t code = make ? MakeLanguageCode(args[0]) : SystemLanguageCode(preferred_language_);
+        const uint32_t lang[2] = {static_cast<uint32_t>(code & 0xFFFFFFFFull), static_cast<uint32_t>(code >> 32)};
         WriteCmifResponse(tls, kResultSuccess, 0, lang, 2, is_domain);
         return kResultSuccess;
     } else if (svc == ServiceKind::AudOut) {

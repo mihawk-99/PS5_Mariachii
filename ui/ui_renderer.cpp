@@ -1113,6 +1113,7 @@ void UiRenderer::PrepareTitles(const GameLibrary& lib, unsigned interface_langua
         }
     };
     collect(locale.native);
+    for (const char* name : kGameLanguageNames) collect(name);
     EachLabel(interface_language, collect);
     if (show_language_picker)
         for (const auto& lang : kInterfaceLanguages) collect(lang.native);

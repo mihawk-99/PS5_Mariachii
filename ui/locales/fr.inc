@@ -344,3 +344,6 @@ LABEL(clear_details, "Effacer les titres et images téléchargés pour tous les 
 LABEL(clear_resume, "Vos jeux et sauvegardes restent. Les téléchargements reprendront au prochain accueil.")
 LABEL(art_cleared, "Cache des images vidé")
 LABEL(art_clear_failed, "Certains fichiers n’ont pas pu être effacés")
+LABEL(game_language, "Langue du jeu")
+LABEL(language_auto, "Automatique")
+LABEL(game_language_hint, "S’applique au prochain lancement du jeu. Automatique garde la langue par défaut du jeu.")

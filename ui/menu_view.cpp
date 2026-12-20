@@ -82,6 +82,9 @@ std::string TimeText(bool clock24, const std::tm& local) {
 std::string Percent(unsigned n) {
     return std::to_string(n) + "%";
 }
+const char* GameLanguageName(int slot, const InterfaceText& words) {
+    return slot >= 0 && unsigned(slot) < kGameLanguageCount ? kGameLanguageNames[slot] : words.language_auto;
+}
 } // namespace
 
 class MenuPainter {
@@ -835,8 +838,10 @@ void MenuPainter::Row(float x, float cy, float w, int i, const char* title, Glyp
     } else if (!value.empty()) {
         Text(x + w - 52, cy, value, 20, focus ? accent : muted, focus, Right, w - 333);
         Icon(ChevronRight, x + w - 27, cy, 19, muted);
-    } else if (m.page_ != Page::Sort) Icon(ChevronRight, x + w - 33, cy, 21, muted);
+    } else if (m.page_ != Page::Sort && m.page_ != Page::GameLanguage) Icon(ChevronRight, x + w - 33, cy, 21, muted);
     if (m.page_ == Page::Sort && i == static_cast<int>(c.sort_mode)) Icon(Check, x + w - 38, cy, 25, accent);
+    if (m.page_ == Page::GameLanguage && t && m.language_rows_[i] == c.LanguageFor(t->Identity()))
+        Icon(Check, x + w - 38, cy, 25, accent);
 }
 
 void MenuPainter::SettingsPanel() {
@@ -845,6 +850,10 @@ void MenuPainter::SettingsPanel() {
     switch (m.page_) {
         case Page::Access: title = words.access; break;
         case Page::Sort: title = words.sort_library; break;
+        case Page::GameLanguage:
+            title = words.game_language;
+            note = words.game_language_hint;
+            break;
         case Page::Audio:
             title = words.audio;
             if (m.row_ == 0) note = words.preview_hint;
@@ -912,6 +921,10 @@ void MenuPainter::SettingsPanel() {
     } else if (m.page_ == Page::Sort) {
         for (int i = 0; i < 4; ++i)
             row(i, sort_names[i], i == 0 ? Star : i == 1 ? List : i == 2 ? Check : Clock);
+    } else if (m.page_ == Page::GameLanguage) {
+        for (int i = 0; i < m.RowCount(); ++i)
+            row(i, GameLanguageName(m.language_rows_[i], words), i ? Keyboard : Sparkle);
+        Scroller(x + w - 24, y + 123, visible * 79 - 11, first, visible, m.RowCount());
     } else if (m.page_ == Page::Audio) {
         const auto slider = [&](int i, const char* label, unsigned level) {
             row(i, label, Volume, Percent(level));

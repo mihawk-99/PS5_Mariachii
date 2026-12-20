@@ -23,6 +23,7 @@ struct LaunchSelection {
     int32_t cover_tex_id = -1;
     uint32_t quit_hotkey = 0;
     uint32_t interface_language = 0;
+    int32_t game_language = -1; // Control-data language slot, or -1 for automatic
     float accent_a[3] = {1.0f, 0.22f, 0.38f};
     float accent_b[3] = {1.0f, 0.56f, 0.18f};
     char monogram[4] = "NX";

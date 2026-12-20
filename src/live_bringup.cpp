@@ -211,6 +211,7 @@ bool RunLiveTitleBringUp(memory::GuestMemory& mem, const char* title_name, const
         ui_cfg ? ui_cfg->quit_hotkey : 0u,
         [](void* ctx) { static_cast<kernel::Microkernel*>(ctx)->RequestStop(); },
         kernel.get());
+    kernel->Ipc().SetPreferredLanguage(launch_sel ? launch_sel->game_language : -1);
     if (is_nro) {
         kernel->SetProgramId(loaded_nro.meta.program_id);
         (void)kernel->ConfigureHeapOverride(kNroHeapOverrideBytes);
