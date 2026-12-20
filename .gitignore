@@ -1,5 +1,6 @@
 build/
 build-host/
+build-nup/
 dist/
 .deps/
 *.o
@@ -22,3 +23,4 @@ __pycache__/
 *.profraw
 *.nup
 *.nro
+
