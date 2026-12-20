@@ -4,6 +4,7 @@
 #include "gpu/parallel_recorder.h"
 #include "gpu/geometry_plan.h"
 #include "gpu/stage1_front.h"
+#include "kernel/six_axis_motion.h"
 #include "kernel/vertex_preflight.h"
 #include "loader/pfs0_romfs.h"
 #include "loader/virtual_romfs.h"
@@ -939,6 +940,19 @@ private:
     bool i2m_active_ = false;
 
     platform::MultiPadSet pads_{};
+    // One six-axis filter per player, fed with that player's DualSense motion sensors.
+    struct HidMotion {
+        motion::HosMotion filter{};
+        int32_t handle = -1;          // the pad the filter follows; another handle starts afresh
+        uint64_t poll_ns = 0ull;      // the last reading's time
+        uint64_t published_ns = 0ull; // the last six-axis entry's time
+        int64_t entry_dt_ns = 0ll;    // the time the next entry covers
+        bool live = false;            // filter.out holds this pad's state
+        bool held = false;            // the system menu has the pad: its last state, still
+    };
+    void UpdateHidMotion(uint32_t player, const platform::PadSample& s, bool connected, bool system_ui,
+                         uint64_t now_ns);
+    HidMotion hid_motion_[platform::kMaxControllers]{};
     ui::PadMap button_map_{};
     uint32_t stick_deadzone_pct_ = 10u;
     uint32_t overlay_hotkey_ = 0u;
