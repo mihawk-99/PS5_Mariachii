@@ -2,9 +2,12 @@
 #include "kernel/ipc_hle.h"
 #include "platform/ps5/pad_state.h"
 
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <thread>
 #include <vector>
 
 extern "C" {
@@ -470,11 +473,124 @@ int TestIpcHleEightPlayerHidAndControllerSupport() {
     return 0;
 }
 
+// The full-key six-axis LIFO's newest entry for player `idx` (SixAxisSensorState after its atomic sample number).
+struct SixAxisEntry {
+    int64_t delta_ns = 0;
+    float accel[3]{};
+    float gyro[3]{};
+    float rotation[3]{};
+    float direction[9]{};
+    uint32_t attrs = 0u;
+};
+
+SixAxisEntry ReadSixAxis(const std::vector<uint8_t>& ram, uint64_t hid_va, uint32_t idx) {
+    const uint8_t* lifo = ram.data() + hid_va + 0x9A00u + idx * 0x5000u + 0x1758u;
+    const int64_t tail = static_cast<int64_t>(ReadU64(lifo + 0x10u));
+    const uint8_t* ent = lifo + 0x20u + static_cast<size_t>(tail) * 0x68u;
+    SixAxisEntry e;
+    std::memcpy(&e.delta_ns, ent + 0x08u, 8);
+    std::memcpy(e.accel, ent + 0x18u, 12);
+    std::memcpy(e.gyro, ent + 0x24u, 12);
+    std::memcpy(e.rotation, ent + 0x30u, 12);
+    std::memcpy(e.direction, ent + 0x3Cu, 36);
+    std::memcpy(&e.attrs, ent + 0x60u, 4);
+    return e;
+}
+
+bool Near(float a, float b, float tol) { return std::fabs(a - b) <= tol; }
+
+// DualSense motion sensors reach the guest's six-axis state in the Switch's frame and units:
+// a pad lying face up reads (0, 0, -1) G, a turn about the vertical is angular velocity about z
+// in turns a second, the system menu holding the pad stops the turn, and a pad without sensor
+// readings reads as lying still.
+int TestIpcHleSixAxisMotion() {
+    mariachii_host_reset_mock_pads();
+    auto pad = MakePad(0u, 128, 128, 128, 128, true);
+    pad.accel[1] = 1.0f; // lying face up: 1 G out of the face, the second axis SDL reports
+    mariachii_host_set_mock_pad(0, 100, platform::kPadPortStandard, &pad, true);
+
+    std::vector<uint8_t> guest_ram(0x100000, 0);
+    constexpr uint64_t kHidVa = 0x10000;
+    auto ipc = std::make_unique<kernel::IpcHle>();
+    ipc->Init(guest_ram.data(), nullptr, nullptr, nullptr, nullptr);
+    ipc->PopulateSharedMemory(kernel::IpcHle::kHidShmemHandle, kHidVa, kernel::IpcHle::kHidShmemSize);
+
+    // Each tick is a new reading: real pads never repeat their noise exactly.
+    uint32_t noise = 0u;
+    auto tick = [&](int ms) {
+        pad.accel[0] = ((++noise & 1u) != 0u) ? 1e-4f : -1e-4f;
+        mariachii_host_set_mock_pad(0, 100, platform::kPadPortStandard, &pad, true);
+        ipc->TickVsync();
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    };
+
+    // 1) Lying still: gravity straight down, no turn, the identity orientation.
+    for (int i = 0; i < 20; ++i) tick(2);
+    SixAxisEntry e = ReadSixAxis(guest_ram, kHidVa, 0);
+    if (e.attrs != 1u || !Near(e.accel[0], 0.0f, 0.01f) || !Near(e.accel[1], 0.0f, 0.01f) ||
+        !Near(e.accel[2], -1.0f, 0.01f) || e.gyro[0] != 0.0f || e.gyro[1] != 0.0f || e.gyro[2] != 0.0f ||
+        !Near(e.direction[0], 1.0f, 0.01f) || !Near(e.direction[4], 1.0f, 0.01f) ||
+        !Near(e.direction[8], 1.0f, 0.01f) || e.delta_ns <= 0 || e.delta_ns > 100000000ll) {
+        std::fprintf(stderr, "FAIL: six-axis at rest: attrs=%u accel=(%.3f,%.3f,%.3f) gyro=(%.4f,%.4f,%.4f) "
+                     "diag=(%.3f,%.3f,%.3f) dt=%lld\n", e.attrs, e.accel[0], e.accel[1], e.accel[2], e.gyro[0],
+                     e.gyro[1], e.gyro[2], e.direction[0], e.direction[4], e.direction[8],
+                     static_cast<long long>(e.delta_ns));
+        return 1;
+    }
+
+    // 2) A quarter turn a second about the vertical (pi/2 rad/s about the axis out of the face).
+    pad.gyro[1] = 1.57079633f;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 100; ++i) tick(4);
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    e = ReadSixAxis(guest_ram, kHidVa, 0);
+    const float want_rot = static_cast<float>(0.25 * secs);
+    if (!Near(e.gyro[0], 0.0f, 0.01f) || !Near(e.gyro[1], 0.0f, 0.01f) || !Near(e.gyro[2], 0.25f, 0.01f) ||
+        !Near(e.rotation[2], want_rot, 0.25f * want_rot) || !Near(e.direction[8], 1.0f, 0.02f)) {
+        std::fprintf(stderr, "FAIL: six-axis turning: gyro=(%.4f,%.4f,%.4f) rotation z=%.3f (want ~%.3f) d22=%.3f\n",
+                     e.gyro[0], e.gyro[1], e.gyro[2], e.rotation[2], want_rot, e.direction[8]);
+        return 1;
+    }
+
+    // 3) The system menu has the pad: the same orientation, no turn.
+    const SixAxisEntry before = e;
+    pad.buttons = 0x80000000u;
+    tick(4);
+    e = ReadSixAxis(guest_ram, kHidVa, 0);
+    if (e.gyro[0] != 0.0f || e.gyro[1] != 0.0f || e.gyro[2] != 0.0f ||
+        std::memcmp(e.direction, before.direction, sizeof e.direction) != 0 ||
+        std::memcmp(e.rotation, before.rotation, sizeof e.rotation) != 0) {
+        std::fprintf(stderr, "FAIL: six-axis under the system menu: gyro=(%.4f,%.4f,%.4f)\n", e.gyro[0], e.gyro[1],
+                     e.gyro[2]);
+        return 1;
+    }
+
+    // 4) No sensor reading (all zeros): a pad lying still again.
+    pad.buttons = 0u;
+    std::memset(pad.accel, 0, sizeof pad.accel);
+    std::memset(pad.gyro, 0, sizeof pad.gyro);
+    mariachii_host_set_mock_pad(0, 100, platform::kPadPortStandard, &pad, true);
+    ipc->TickVsync();
+    e = ReadSixAxis(guest_ram, kHidVa, 0);
+    if (e.accel[2] != -1.0f || e.gyro[2] != 0.0f || e.rotation[2] != 0.0f || e.direction[0] != 1.0f ||
+        e.direction[4] != 1.0f || e.direction[8] != 1.0f) {
+        std::fprintf(stderr, "FAIL: six-axis without readings: accel z=%.3f gyro z=%.4f rotation z=%.3f\n",
+                     e.accel[2], e.gyro[2], e.rotation[2]);
+        return 1;
+    }
+
+    ipc->Shutdown();
+    mariachii_host_reset_mock_pads();
+    std::printf("PASS: TestIpcHleSixAxisMotion (%.2f s turning, rotation z %.3f)\n", secs, before.rotation[2]);
+    return 0;
+}
+
 } // namespace
 
 int RunMultiPadSelfTest() {
     if (TestMultiPadSetEightControllers() != 0) return 1;
     if (TestIpcHleEightPlayerHidAndControllerSupport() != 0) return 1;
+    if (TestIpcHleSixAxisMotion() != 0) return 1;
     return 0;
 }
 

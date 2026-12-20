@@ -984,6 +984,8 @@ void IpcHle::PumpAudOut(uint32_t stereo_frames) {
 
 void IpcHle::InitDualSense() {
     pthread_mutex_lock(&hid_mtx_);
+    for (auto& hm : hid_motion_) hm = HidMotion{};
+    pads_.SetMotionSensors(true);
     pads_.Init();
     PadSample samples[platform::kMaxControllers];
     bool conn[platform::kMaxControllers];
@@ -993,8 +995,9 @@ void IpcHle::InitDualSense() {
         const auto& sl = pads_.Slot(i);
         if (sl.handle >= 0) {
             ++open_cnt;
-            platform::Log("hid: DualSense P%u opened (user=%d port=%d handle=%d connected=%u)",
-                          i + 1u, sl.user_id, sl.port_type, sl.handle, conn[i] ? 1u : 0u);
+            platform::Log("hid: DualSense P%u opened (user=%d port=%d handle=%d connected=%u motion=%u rc=0x%x)",
+                          i + 1u, sl.user_id, sl.port_type, sl.handle, conn[i] ? 1u : 0u, sl.motion ? 1u : 0u,
+                          static_cast<unsigned>(sl.motion_rc));
         }
     }
     if (open_cnt > 0u) {
@@ -1055,14 +1058,16 @@ void IpcHle::UpdateHidSharedMemory(uint64_t guest_va) {
     PadSample pad_samples[platform::kMaxControllers];
     bool pad_connected[platform::kMaxControllers];
     uint32_t pad_conn_changed = 0u;
-    const uint32_t pad_conn_mask = pads_.ReadAll(pad_samples, pad_connected, &pad_conn_changed);
+    uint32_t pad_system_mask = 0u;
+    const uint32_t pad_conn_mask = pads_.ReadAll(pad_samples, pad_connected, &pad_conn_changed, &pad_system_mask);
     if (handles_changed || pad_conn_changed != 0u) {
         for (uint32_t i = 0u; i < platform::kMaxControllers; ++i) {
             if ((pad_conn_changed & (1u << i)) != 0u) {
                 const auto& sl = pads_.Slot(i);
-                platform::Log("hid: DualSense P%u %s (user=%d port=%d handle=%d conn_mask=0x%x)",
+                platform::Log("hid: DualSense P%u %s (user=%d port=%d handle=%d conn_mask=0x%x motion=%u rc=0x%x)",
                               i + 1u, pad_connected[i] ? "connected" : "disconnected",
-                              sl.user_id, sl.port_type, sl.handle, pad_conn_mask);
+                              sl.user_id, sl.port_type, sl.handle, pad_conn_mask, sl.motion ? 1u : 0u,
+                              static_cast<unsigned>(sl.motion_rc));
             }
         }
     }
@@ -1401,6 +1406,11 @@ void IpcHle::UpdateHidSharedMemory(uint64_t guest_va) {
     clock_gettime(CLOCK_MONOTONIC, &ts);
     const int64_t now_ns = static_cast<int64_t>(ts.tv_sec) * 1000000000ll + ts.tv_nsec;
 
+    for (uint32_t p = 0u; p < platform::kMaxControllers; ++p) {
+        UpdateHidMotion(p, pad_samples[p], pad_connected[p], (pad_system_mask & (1u << p)) != 0u,
+                        monotonic_now_ns);
+    }
+
     struct NpadStyleCfg {
         uint32_t style = 0u;
         uint32_t dev_type = 0u;
@@ -1504,7 +1514,8 @@ void IpcHle::UpdateHidSharedMemory(uint64_t guest_va) {
         std::memcpy(lifo + 0x10, &tail, 8);
         std::memcpy(lifo + 0x18, &count, 8);
     };
-    auto write_sixaxis_lifo = [&](uint8_t* lifo, int64_t sn, bool connected) {
+    // A six-axis entry: the player's filtered state when its pad has motion, else a pad lying still.
+    auto write_sixaxis_lifo = [&](uint8_t* lifo, int64_t sn, bool connected, const HidMotion* hm = nullptr) {
         const int64_t total_cnt = 17;
         if (!connected) {
             const int64_t tail = 0;
@@ -1521,17 +1532,24 @@ void IpcHle::UpdateHidSharedMemory(uint64_t guest_va) {
         const int64_t count = sn < (total_cnt - 1) ? sn : (total_cnt - 1);
         uint8_t* entry = lifo + 0x20 + static_cast<size_t>(tail) * 0x68;
         const int64_t atomic_sn = sn << 1;
-        const int64_t delta_ns = 16666667ll;
-        const float accel[3] = {0.0f, 0.0f, -1.0f};
-        const float zeros[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-        const float dir[9] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+        motion::HosMotionState st;
+        motion::hos_motion_rest(&st);
+        int64_t delta_ns = 16666667ll;
+        if (hm != nullptr) {
+            delta_ns = hm->entry_dt_ns;
+            if (hm->live || hm->held) st = hm->filter.out;
+            if (hm->held) st.gyro[0] = st.gyro[1] = st.gyro[2] = 0.0f;
+        }
         const uint32_t sa_attrs = 1u; // is_connected
         const uint32_t pad0 = 0u;
+        // SixAxisSensorState: accelerometer (G), angular velocity (turns/s), rotation (turns),
+        // orientation (3x3, rows), in the Switch's frame.
         std::memcpy(entry + 0x08, &delta_ns, 8);
         std::memcpy(entry + 0x10, &sn, 8);
-        std::memcpy(entry + 0x18, accel, 12);
-        std::memcpy(entry + 0x24, zeros, 24);
-        std::memcpy(entry + 0x3C, dir, 36);
+        std::memcpy(entry + 0x18, st.accel, 12);
+        std::memcpy(entry + 0x24, st.gyro, 12);
+        std::memcpy(entry + 0x30, st.rotation, 12);
+        std::memcpy(entry + 0x3C, st.direction, 36);
         std::memcpy(entry + 0x60, &sa_attrs, 4);
         std::memcpy(entry + 0x64, &pad0, 4);
         std::atomic_thread_fence(std::memory_order_release);
@@ -1612,12 +1630,13 @@ void IpcHle::UpdateHidSharedMemory(uint64_t guest_va) {
         }
         write_lifo(e + 0x1408u, sn, p_nx_btn[src_p], p_lx[src_p], p_ly[src_p], p_rx[src_p], p_ry[src_p],
                    slot_cfg[idx].attrs); // system_ext_lifo
-        write_sixaxis_lifo(e + 0x1758u, sn, st == 1u);
-        write_sixaxis_lifo(e + 0x1E60u, sn, st == 2u);
-        write_sixaxis_lifo(e + 0x2568u, sn, st == 4u);
-        write_sixaxis_lifo(e + 0x2C70u, sn, st == 4u);
-        write_sixaxis_lifo(e + 0x3378u, sn, st == 8u);
-        write_sixaxis_lifo(e + 0x3A80u, sn, st == 16u);
+        const HidMotion* hm = (src_p < platform::kMaxControllers) ? &hid_motion_[src_p] : nullptr;
+        write_sixaxis_lifo(e + 0x1758u, sn, st == 1u, hm);
+        write_sixaxis_lifo(e + 0x1E60u, sn, st == 2u, hm);
+        write_sixaxis_lifo(e + 0x2568u, sn, st == 4u, hm);
+        write_sixaxis_lifo(e + 0x2C70u, sn, st == 4u, hm);
+        write_sixaxis_lifo(e + 0x3378u, sn, st == 8u, hm);
+        write_sixaxis_lifo(e + 0x3A80u, sn, st == 16u, hm);
         std::memcpy(e + 0x4188, &slot_cfg[idx].dev_type, 4);
         const int64_t sys_props = 0x6800ll; // is_vertical | use_plus | use_minus
         std::memcpy(e + 0x4190, &sys_props, 8);
@@ -1673,6 +1692,49 @@ void IpcHle::UpdateHidSharedMemory(uint64_t guest_va) {
             signal_event_fn_(signal_event_ctx_, evs_to_signal[i]);
         }
     }
+}
+
+// One player's motion sensors at this hid update (hid_mtx_ held). A new reading goes through the
+// six-axis filter; a repeated one adds its time to the next. While the system menu has the pad its
+// last state is kept, still; without a pad or sensors the pad reads as lying still.
+void IpcHle::UpdateHidMotion(uint32_t player, const PadSample& s, bool connected, bool system_ui,
+                             uint64_t now_ns) {
+    HidMotion& hm = hid_motion_[player];
+    hm.entry_dt_ns = motion::hos_motion_sample_ns(hm.published_ns == 0ull,
+                                                  static_cast<int64_t>(now_ns - hm.published_ns), 0.0f);
+    hm.published_ns = now_ns;
+    const auto& slot = pads_.Slot(player);
+    const bool same_pad = connected && slot.motion && slot.handle == hm.handle;
+    if (system_ui) {
+        hm.held = same_pad && (hm.live || hm.held);
+        hm.live = false;
+        return;
+    }
+    // A pad whose sensors are off reads all zeros: no gravity, so no reading.
+    const bool reading = connected && slot.motion &&
+                         (s.accel[0] != 0.0f || s.accel[1] != 0.0f || s.accel[2] != 0.0f);
+    if (!reading) {
+        hm.live = hm.held = false;
+        return;
+    }
+    // A new pad, or one given back by the system menu, starts with no elapsed time.
+    const bool fresh = !same_pad || !hm.live;
+    if (slot.handle != hm.handle) {
+        motion::hos_motion_reset(&hm.filter);
+        hm.handle = slot.handle;
+        platform::Log("hid: P%u motion sensors live (handle=%d)", player + 1u, slot.handle);
+    }
+    float accel[3];
+    float gyro[3];
+    for (int i = 0; i < 3; ++i) {
+        accel[i] = std::isfinite(s.accel[i]) ? s.accel[i] * HOS_MOTION_G : 0.0f;
+        gyro[i] = std::isfinite(s.gyro[i]) ? s.gyro[i] : 0.0f;
+    }
+    const float dt = fresh ? 0.0f : static_cast<float>(static_cast<double>(now_ns - hm.poll_ns) / 1e9);
+    hm.poll_ns = now_ns;
+    (void)motion::hos_motion_update(&hm.filter, accel, gyro, dt, 1.0f, 1.0f, 0, 0);
+    hm.live = true;
+    hm.held = false;
 }
 
 void IpcHle::PopulateSharedMemory(uint32_t handle, uint64_t guest_va, size_t size) {

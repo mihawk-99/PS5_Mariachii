@@ -413,6 +413,7 @@ struct HostMockPadSlot {
     int32_t index = 0;
     bool open = false;
     bool enabled = false;
+    bool motion = false; // scePadSetMotionSensorState: the sample's sensors read 0 while off
     uint8_t sample[120]{};
 };
 static HostMockPadSlot g_host_mock_pads[8]{};
@@ -493,6 +494,7 @@ int scePadReadState(int32_t handle, void* sample) {
     const auto& s = g_host_mock_pads[idx];
     if (!s.enabled || !s.open) return -1;
     std::memcpy(sample, s.sample, 120);
+    if (!s.motion) std::memset(static_cast<uint8_t*>(sample) + 0x1C, 0, 24); // accel + gyro
     return 0;
 }
 int scePadRead(int32_t handle, void* samples, int32_t capacity) {
@@ -503,8 +505,23 @@ int scePadClose(int32_t handle) {
     const int idx = handle - 100;
     if (g_host_mock_active && idx >= 0 && idx < 8) {
         g_host_mock_pads[idx].open = false;
+        g_host_mock_pads[idx].motion = false;
     }
     return 0;
+}
+int scePadSetMotionSensorState(int32_t handle, bool enable) {
+    const int idx = handle - 100;
+    if (!g_host_mock_active || idx < 0 || idx >= 8 || !g_host_mock_pads[idx].open) return -1;
+    g_host_mock_pads[idx].motion = enable;
+    return 0;
+}
+int scePadSetTiltCorrectionState(int32_t handle, bool /*enable*/) {
+    const int idx = handle - 100;
+    return (g_host_mock_active && idx >= 0 && idx < 8 && g_host_mock_pads[idx].open) ? 0 : -1;
+}
+int scePadSetAngularVelocityDeadbandState(int32_t handle, bool /*enable*/) {
+    const int idx = handle - 100;
+    return (g_host_mock_active && idx >= 0 && idx < 8 && g_host_mock_pads[idx].open) ? 0 : -1;
 }
 
 } // extern "C"

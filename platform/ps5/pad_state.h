@@ -13,6 +13,9 @@ int scePadGetHandle(int32_t user_id, int32_t port_type, int32_t index);
 int scePadReadState(int32_t handle, void* sample);
 int scePadRead(int32_t handle, void* samples, int32_t capacity);
 int scePadClose(int32_t handle);
+int scePadSetMotionSensorState(int32_t handle, bool enable);
+int scePadSetTiltCorrectionState(int32_t handle, bool enable);
+int scePadSetAngularVelocityDeadbandState(int32_t handle, bool enable);
 }
 
 namespace mariachii::platform {
@@ -26,11 +29,19 @@ static constexpr int32_t kPadPortSpecial = 2;
 struct PadSample {
     uint32_t buttons;
     uint8_t left_x, left_y, right_x, right_y, l2, r2;
-    uint8_t pad0[66];
+    uint8_t pad0[2];
+    // Motion sensors, filled while scePadSetMotionSensorState is on: acceleration in G and
+    // angular velocity in rad/s, in the DualSense's own frame (the axes SDL reports on a PC).
+    float orientation[4];
+    float accel[3];
+    float gyro[3];
+    uint8_t touch[24];
     int32_t connected;
     uint8_t reserved[40];
 };
 static_assert(sizeof(PadSample) == 120);
+static_assert(offsetof(PadSample, accel) == 0x1C);
+static_assert(offsetof(PadSample, gyro) == 0x28);
 static_assert(offsetof(PadSample, connected) == 0x4C);
 
 inline PadSample NeutralPadSample() {
@@ -49,6 +60,8 @@ struct PadSlot {
     int32_t handle = -1;
     bool owned = false;
     bool connected = false;
+    bool motion = false;     // motion sensors turned on for this handle
+    int32_t motion_rc = 0;   // scePadSetMotionSensorState's result when they were asked for
 };
 
 // Manages up to 8 PS5 DualSense / special controllers with deterministic player
@@ -71,6 +84,12 @@ public:
             CloseSlot(i);
         }
         last_refresh_ns_ = 0ull;
+    }
+
+    // Turns the motion sensors on (or off) for every open controller and for those opened later.
+    void SetMotionSensors(bool on) {
+        motion_wanted_ = on;
+        for (uint32_t i = 0u; i < kMaxControllers; ++i) ApplyMotion(i);
     }
 
     // Discovers newly logged-in PS5 users (and connected special pads) and closes
@@ -174,6 +193,7 @@ public:
             }
             if (h >= 0 && !has_handle(h)) {
                 slots_[dst] = PadSlot{uid, kPadPortStandard, 0, h, owned, false};
+                ApplyMotion(static_cast<uint32_t>(dst));
                 changed = true;
             } else if (h >= 0 && owned) {
                 scePadClose(h);
@@ -196,6 +216,7 @@ public:
             PadSample probe{};
             if (scePadReadState(h, &probe) == 0 && probe.connected != 0) {
                 slots_[dst] = PadSlot{uid, kPadPortSpecial, 0, h, true, true};
+                ApplyMotion(static_cast<uint32_t>(dst));
                 changed = true;
             } else {
                 scePadClose(h);
@@ -206,12 +227,13 @@ public:
     }
 
     // Polls all open controller slots. Sets `out_connected[i]` true whenever slot `i`
-    // is physically connected; masks inputs to neutral if intercepted by PS system UI.
-    // Returns bitmask of connected slots (bit i = slot i connected).
+    // is physically connected; masks inputs to neutral if intercepted by PS system UI
+    // (bit i of `out_system_mask`). Returns bitmask of connected slots (bit i = slot i connected).
     uint32_t ReadAll(PadSample out_samples[kMaxControllers], bool out_connected[kMaxControllers],
-                     uint32_t* out_changed_mask = nullptr) {
+                     uint32_t* out_changed_mask = nullptr, uint32_t* out_system_mask = nullptr) {
         uint32_t conn_mask = 0u;
         uint32_t chg_mask = 0u;
+        uint32_t sys_mask = 0u;
         for (uint32_t i = 0u; i < kMaxControllers; ++i) {
             out_samples[i] = NeutralPadSample();
             out_connected[i] = false;
@@ -239,6 +261,7 @@ public:
                     out_samples[i] = cur;
                 } else {
                     out_samples[i].connected = cur.connected;
+                    sys_mask |= (1u << i);
                 }
             }
             if (is_conn != slots_[i].connected) {
@@ -247,6 +270,7 @@ public:
             }
         }
         if (out_changed_mask) *out_changed_mask = chg_mask;
+        if (out_system_mask) *out_system_mask = sys_mask;
         return conn_mask;
     }
 
@@ -268,9 +292,30 @@ public:
     const PadSlot& Slot(uint32_t i) const { return slots_[i]; }
 
 private:
+    void ApplyMotion(uint32_t i) {
+        PadSlot& s = slots_[i];
+        if (s.handle < 0 || s.motion == motion_wanted_) return;
+        if (motion_wanted_) {
+            s.motion_rc = scePadSetMotionSensorState(s.handle, true);
+            s.motion = (s.motion_rc == 0);
+            // The six-axis filter fuses both sensors and learns the gyroscope's resting rate
+            // itself, so the pad's own tilt correction and angular-velocity deadband stay off.
+            if (s.motion) {
+                (void)scePadSetTiltCorrectionState(s.handle, false);
+                (void)scePadSetAngularVelocityDeadbandState(s.handle, false);
+            }
+        } else {
+            (void)scePadSetMotionSensorState(s.handle, false);
+            s.motion = false;
+        }
+    }
+
     void CloseSlot(uint32_t i) {
         if (slots_[i].handle >= 0 && slots_[i].owned) {
             scePadClose(slots_[i].handle);
+        } else if (slots_[i].handle >= 0 && slots_[i].motion) {
+            // A handle another owner opened keeps working after this set lets it go.
+            (void)scePadSetMotionSensorState(slots_[i].handle, false);
         }
         slots_[i] = PadSlot{};
     }
@@ -278,6 +323,7 @@ private:
     PadSlot slots_[kMaxControllers]{};
     uint64_t last_refresh_ns_ = 0ull;
     bool services_inited_ = false;
+    bool motion_wanted_ = false;
 };
 
 } // namespace mariachii::platform
