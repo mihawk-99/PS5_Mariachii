@@ -344,3 +344,6 @@ LABEL(clear_details, "ลบชื่อเกมและรูปภาพท�
 LABEL(clear_resume, "เกมและข้อมูลบันทึกจะยังอยู่ การดาวน์โหลดจะเริ่มอีกครั้งเมื่อเปิดหน้าหลัก")
 LABEL(art_cleared, "ล้างแคชรูปภาพแล้ว")
 LABEL(art_clear_failed, "ลบบางไฟล์ไม่ได้")
+LABEL(game_language, "ภาษาของเกม")
+LABEL(language_auto, "อัตโนมัติ")
+LABEL(game_language_hint, "มีผลเมื่อเริ่มเกมครั้งถัดไป อัตโนมัติจะใช้ภาษาเริ่มต้นของเกม")

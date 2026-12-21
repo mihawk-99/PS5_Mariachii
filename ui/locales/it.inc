@@ -344,3 +344,6 @@ LABEL(clear_details, "Rimuovere titoli e immagini scaricati per tutti i giocator
 LABEL(clear_resume, "Giochi e salvataggi restano. I download riprendono al prossimo avvio della Home.")
 LABEL(art_cleared, "Cache immagini svuotata")
 LABEL(art_clear_failed, "Impossibile rimuovere alcuni file")
+LABEL(game_language, "Lingua del gioco")
+LABEL(language_auto, "Automatica")
+LABEL(game_language_hint, "Si applica al prossimo avvio del gioco. Automatica usa la lingua predefinita del gioco.")

@@ -194,6 +194,7 @@ void Menu::Back() {
             else GoTo(Page::Profile);
             break;
         case Page::Saves: GoTo(Page::Options, 1); break;
+        case Page::GameLanguage: GoTo(Page::Options, 5); break;
         case Page::Shelves:
             if (shelf_from_game_ && Selected()) GoTo(Page::Options, 2);
             else GoTo(Page::Browse);
@@ -252,7 +253,8 @@ void Menu::Back() {
 
 int Menu::RowCount() const {
     switch (page_) {
-        case Page::Options: return Selected() && Selected()->ready_to_launch ? 7 : 6;
+        case Page::Options: return Selected() && Selected()->ready_to_launch ? 8 : 7;
+        case Page::GameLanguage: return int(language_rows_.size());
         case Page::Settings: return 11;
         case Page::Access: return 3;
         case Page::Themes: return MariachiiConfig::kThemes;
@@ -380,6 +382,16 @@ MenuAction Menu::Confirm() {
         GoTo(Page::Browse);
         sound_ = MenuSound::Confirm;
         focus_ = 0;
+    } else if (page_ == Page::GameLanguage) {
+        if (Selected() && row_ >= 0 && row_ < int(language_rows_.size())) {
+            const auto key = Selected()->Identity();
+            if (cfg_.LanguageFor(key) != language_rows_[row_]) {
+                cfg_.ChooseLanguage(key, language_rows_[row_]);
+                dirty_ = true;
+            }
+        }
+        Back();
+        sound_ = MenuSound::Confirm;
     } else if (page_ == Page::Settings) {
         switch (row_) {
             case 0:

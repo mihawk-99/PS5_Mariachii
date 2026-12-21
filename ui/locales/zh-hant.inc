@@ -344,3 +344,6 @@ LABEL(clear_details, "要為所有玩家刪除已下載的遊戲名稱和圖片�
 LABEL(clear_resume, "遊戲和存檔會保留。下次開啟主頁時將恢復下載。")
 LABEL(art_cleared, "已清除圖片快取")
 LABEL(art_clear_failed, "部分檔案無法刪除")
+LABEL(game_language, "遊戲語言")
+LABEL(language_auto, "自動")
+LABEL(game_language_hint, "下次啟動遊戲時生效。「自動」使用遊戲的預設語言。")

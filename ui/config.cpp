@@ -41,6 +41,7 @@ bool MariachiiConfig::Load(const char* path) {
     downloads_explained = false;
     collections.clear();
     artwork.clear();
+    game_languages.clear();
     last_played.clear();
     bool reading_shelf = false;
     unsigned saved_theme = kThemes;
@@ -160,6 +161,10 @@ bool MariachiiConfig::Load(const char* path) {
             last_played = v;
         } else if (k == "favorite" && !v.empty()) {
             if (!IsFavorite(v)) favorites.push_back(v);
+        } else if (k == "game_language") {
+            const size_t bar = v.rfind('|');
+            if (bar != std::string::npos)
+                ChooseLanguage(v.substr(0, bar), int(loader::LanguageTag(v.substr(bar + 1))));
         }
     }
     const bool read = !std::ferror(fp);
@@ -234,6 +239,8 @@ bool MariachiiConfig::Save(const char* path) const {
     for (const auto& f : favorites) {
         std::fprintf(fp, "favorite=%s\n", f.c_str());
     }
+    for (const auto& game : game_languages)
+        std::fprintf(fp, "game_language=%s|%s\n", game.key.c_str(), loader::kTitleLanguages[game.slot].tag);
     const bool written = std::fflush(fp) == 0 && ::fsync(::fileno(fp)) == 0 && !std::ferror(fp);
     if (std::fclose(fp) != 0 || !written || std::rename(tmp.c_str(), path) != 0) {
         std::remove(tmp.c_str());
@@ -305,12 +312,28 @@ bool MariachiiConfig::MigrateGame(const std::string& old, const std::string& key
     if (last_played == old) { last_played = key; changed = true; }
     for (auto& shelf : collections) replace(shelf.games);
     for (auto& art : artwork) if (art.key == old) { art.key = key; changed = true; }
+    if (const int slot = LanguageFor(old); slot >= 0) {
+        ChooseLanguage(old, -1);
+        if (LanguageFor(key) < 0) ChooseLanguage(key, slot);
+        changed = true;
+    }
     return changed;
 }
 
 const ArtChoice* MariachiiConfig::Choice(const std::string& key) const {
     for (const auto& art : artwork) if (art.key == key) return &art;
     return nullptr;
+}
+
+int MariachiiConfig::LanguageFor(const std::string& key) const {
+    for (const auto& game : game_languages) if (game.key == key) return int(game.slot);
+    return -1;
+}
+
+void MariachiiConfig::ChooseLanguage(const std::string& key, int slot) {
+    if (key.empty() || key.find_first_of("|\r\n") != std::string::npos) return;
+    std::erase_if(game_languages, [&](const auto& game) { return game.key == key; });
+    if (slot >= 0 && unsigned(slot) < kGameLanguageSlots) game_languages.push_back({key, unsigned(slot)});
 }
 
 void MariachiiConfig::ChooseArt(ArtChoice choice) {

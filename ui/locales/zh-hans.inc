@@ -344,3 +344,6 @@ LABEL(clear_details, "要为所有玩家删除已下载的游戏名称和图片�
 LABEL(clear_resume, "游戏和存档会保留。下次打开主页时将恢复下载。")
 LABEL(art_cleared, "已清除图片缓存")
 LABEL(art_clear_failed, "部分文件无法删除")
+LABEL(game_language, "游戏语言")
+LABEL(language_auto, "自动")
+LABEL(game_language_hint, "下次启动游戏时生效。“自动”使用游戏的默认语言。")

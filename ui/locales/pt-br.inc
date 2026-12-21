@@ -344,3 +344,6 @@ LABEL(clear_details, "Apagar títulos e imagens baixados para todos os jogadores
 LABEL(clear_resume, "Jogos e dados salvos ficam. Os downloads voltam ao abrir o Início de novo.")
 LABEL(art_cleared, "Cache de imagens limpo")
 LABEL(art_clear_failed, "Não foi possível apagar alguns arquivos")
+LABEL(game_language, "Idioma do jogo")
+LABEL(language_auto, "Automático")
+LABEL(game_language_hint, "Vale na próxima vez que você iniciar o jogo. Automático usa o idioma padrão do jogo.")

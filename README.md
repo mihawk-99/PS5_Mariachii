@@ -77,7 +77,7 @@ You’ll need a PS5 or PS5 Pro already configured to run homebrew. Check the ter
 
 ## Library and controls
 
-- **Mariachii GameDB.** The library reads each game’s internal information and uses its application ID to look up missing titles. Choose from 20 languages under **Settings → Language**. Menus and available title translations follow your choice without changing the in-game language.
+- **Mariachii GameDB.** The library reads each game’s internal information and uses its application ID to look up missing titles. Choose from 20 languages under **Settings → Language**. Menus and available title translations follow your choice without changing the in-game language. To play a game in another language, press Square on the game and choose **Game language**.
 - **DualSense.** Inspect the controller in 3D, test sticks and triggers, and remap buttons under **Settings → Controllers**. Remapping changes gameplay controls while menu navigation stays the same.
 - **Display.** Adjust VSync under **Graphics & Display**. The **Performance Overlay** shows frame rate and live shader compilation in Full mode. You can simplify it or turn it off in Settings.
 

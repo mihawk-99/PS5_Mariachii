@@ -344,3 +344,6 @@ LABEL(clear_details, "Apagar títulos e imagens transferidos para todos os jogad
 LABEL(clear_resume, "Os jogos e gravações ficam. As transferências retomam ao voltar ao Início.")
 LABEL(art_cleared, "Cache de imagens limpa")
 LABEL(art_clear_failed, "Não foi possível apagar alguns ficheiros")
+LABEL(game_language, "Idioma do jogo")
+LABEL(language_auto, "Automático")
+LABEL(game_language_hint, "Aplica-se na próxima vez que iniciar o jogo. Automático usa o idioma predefinido do jogo.")

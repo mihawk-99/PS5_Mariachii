@@ -46,7 +46,7 @@ Les sauvegardes restent sur la console, même avec une clé USB. Le premier prof
 
 ## Bibliothèque et réglages
 
-- **Paramètres → Langue** offre 20 langues. Les menus et les titres disponibles suivent votre choix. La langue du logiciel en cours reste indépendante. Sur un écran d’accueil vide, **Triangle** ouvre le choix de langue.
+- **Paramètres → Langue** offre 20 langues. Les menus et les titres disponibles suivent votre choix. La langue du logiciel en cours reste indépendante. Pour jouer dans une autre langue, appuyez sur **Carré** sur le jeu et choisissez **Langue du jeu**. Sur un écran d’accueil vide, **Triangle** ouvre le choix de langue.
 - **Paramètres → Manettes** permet d’examiner la manette en 3D, de tester les commandes et de réattribuer les touches du jeu. Les commandes des menus restent les mêmes.
 - **Graphismes et affichage** permet de régler la synchronisation verticale. **Suivi des performances** affiche la cadence et la préparation des programmes graphiques en mode **Complet**.
 - **Paramètres → Graphismes et affichage → Mode hors ligne** suspend les téléchargements pour tous les profils. Les options **Télécharger titres et images** et **Télécharger les événements** sont propres à chaque profil.

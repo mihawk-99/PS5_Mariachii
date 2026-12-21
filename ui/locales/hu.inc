@@ -344,3 +344,6 @@ LABEL(clear_details, "Törlöd a letöltött neveket és képeket minden játék
 LABEL(clear_resume, "A játékok és mentések megmaradnak. A letöltés a kezdőlap újbóli megnyitásakor folytatódik.")
 LABEL(art_cleared, "Képgyorsítótár törölve")
 LABEL(art_clear_failed, "Néhány fájlt nem sikerült törölni")
+LABEL(game_language, "Játék nyelve")
+LABEL(language_auto, "Automatikus")
+LABEL(game_language_hint, "A játék következő indításakor lép életbe. Az Automatikus a játék alapértelmezett nyelvét használja.")

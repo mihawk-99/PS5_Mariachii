@@ -80,6 +80,7 @@ public:
         std::string title;
         std::string publisher;
         std::string display_version;
+        uint32_t supported_languages = 0; // NACP SupportedLanguageFlag of the newest program package
         uint32_t package_version = 0;
         unsigned updates = 0, addons = 0;
         bool has_base = false, standalone = false;

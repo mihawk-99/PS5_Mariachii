@@ -87,7 +87,11 @@ public:
         if (!ver.empty()) display_version_ = ver;
     }
     void SetSupportedLanguages(uint32_t mask) { supported_languages_ = mask; }
-    static uint64_t ResolveDesiredLanguageCode(uint32_t supported_languages);
+    // Control-data language slot the player chose for this game, or -1 for automatic.
+    void SetPreferredLanguage(int slot);
+    static uint64_t ResolveDesiredLanguageCode(uint32_t supported_languages, int preferred = -1);
+    static uint64_t SystemLanguageCode(int preferred);
+    static uint64_t MakeLanguageCode(uint32_t language);
     void SetProgramId(uint64_t program_id);
     void SetSdmcDir(const char* path);
     const char* SdmcDir() const { return sdmc_dir_; }
@@ -207,6 +211,7 @@ private:
     const loader::NupArchive* nup_ = nullptr;
     std::string display_version_ = "1.0.0";
     uint32_t supported_languages_ = 0u;
+    int preferred_language_ = -1;
     uint64_t program_id_ = 0x0100000000010000ull;
     uint64_t vromfs_reads_ = 0;
     uint64_t overwritten_units_ = 0;

@@ -71,6 +71,7 @@ bool ProbeLocalNacp(const std::string& folder, loader::ControlTitles& names) {
         std::fclose(fp);
         names.Read(bytes.data(), size);
         names.version = loader::ControlTitles::DisplayVersion(bytes.data(), size);
+        names.languages = loader::ControlTitles::SupportedLanguages(bytes.data(), size);
         if (!names.title.empty()) return true;
     }
     return false;
@@ -510,6 +511,8 @@ void GameLibrary::ScanRoots(const MariachiiConfig& cfg, const std::vector<std::s
                 }
             }
             else if (has_nacp) t.version = local.version;
+            t.languages = has_nup_meta && nup_meta.supported_languages ? nup_meta.supported_languages :
+                          has_nacp ? local.languages : 0u;
             if (t.issue != LibraryIssue::None) t.ready_to_launch = false;
             if (collision != entries_.end() && t.program_id && collision->program_id == t.program_id &&
                 (collision->ready_to_launch || !t.ready_to_launch)) continue;

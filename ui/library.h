@@ -53,6 +53,7 @@ struct TitleEntry {
     std::string size_label;   // e.g. "21.8 GiB" or "Extracted"
     uint64_t program_id = 0;  // 64-bit Horizon Program ID (from main.npdm if present)
     uint64_t save_program = 0; // Retain the runtime ID for homebrew with an anonymous module.
+    uint32_t languages = 0;   // Languages the game supports (control-data slot mask), 0 when unknown
     uint64_t size_bytes = 0;
     bool ready_to_launch = false;
     bool favorite = false;

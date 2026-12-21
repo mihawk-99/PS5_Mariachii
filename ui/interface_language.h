@@ -37,6 +37,13 @@ inline constexpr InterfaceLanguage kInterfaceLanguages[]{
     {"sv", "se", "Svenska", "Swedish"},
 };
 inline constexpr unsigned kInterfaceCount = std::size(kInterfaceLanguages);
+
+// Native names of the in-game languages, in control-data slot order.
+inline constexpr const char* kGameLanguageNames[]{
+    "English (US)", "English (UK)", "日本語", "Français", "Deutsch", "Español (Latinoamérica)",
+    "Español (España)", "Italiano", "Nederlands", "Français (Canada)", "Português (Portugal)",
+    "Русский", "한국어", "繁體中文", "简体中文", "Português (Brasil)",
+};
 inline constexpr unsigned SafeInterface(unsigned index) { return index < kInterfaceCount ? index : 0; }
 inline unsigned InterfaceIndex(std::string_view tag) {
     for (unsigned i = 0; i < kInterfaceCount; ++i)

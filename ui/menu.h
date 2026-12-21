@@ -34,6 +34,7 @@ enum class Page {
     Diary,
     Options,
     Sort,
+    GameLanguage,
     Settings,
     Audio,
     Songs,
@@ -143,6 +144,7 @@ private:
     MenuAction EnterName();
     MenuAction ExtraInput(const MenuInput& input);
     MenuAction DetailsInput(const MenuInput& input);
+    void OpenGameLanguage();
     MenuAction ShelvesInput(const MenuInput& input);
     MenuAction ChangePlayer(unsigned slot, const std::string& name = {});
     void OpenPlayers(bool from_settings);
@@ -195,6 +197,7 @@ private:
     ShelfKind shelf_ = ShelfKind::All;
     std::string filter_name_;
     std::vector<std::string> genres_;
+    std::vector<int> language_rows_; // Automatic (-1), then each language the game supports.
     bool custom_shelves_ = false, shelf_from_game_ = false, controls_from_game_ = false;
     bool players_from_settings_ = false, reward_from_diary_ = false;
     std::vector<PlayerCard> players_;

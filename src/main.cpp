@@ -621,6 +621,7 @@ int main() {
                 sel.exefs_dir = e.exefs_dir;
                 sel.program_id = e.program_id;
                 sel.quit_hotkey = ui_cfg.quit_hotkey;
+                sel.game_language = ui_cfg.LanguageFor(e.Identity());
                 std::memcpy(sel.accent_a, e.accent_a, sizeof(sel.accent_a));
                 std::memcpy(sel.accent_b, e.accent_b, sizeof(sel.accent_b));
                 std::memcpy(sel.monogram, e.monogram, sizeof(sel.monogram));
