@@ -918,6 +918,7 @@ void IpcHle::Shutdown() {
     audout_registered_.clear();
     audout_released_.clear();
     pthread_mutex_unlock(&audout_mtx_);
+    pad_haptics_.StopAll(); // the pads back to their still motors while their handles are open
     pthread_mutex_lock(&hid_mtx_);
     pads_.Shutdown();
     pthread_mutex_unlock(&hid_mtx_);
@@ -1001,7 +1002,99 @@ void IpcHle::InitDualSense() {
         platform::Log("hid: multi-controller ready (open=%u connected_mask=0x%x max=%u)",
                       open_cnt, conn_mask, platform::kMaxControllers);
     }
+    SyncPadHapticsLocked();
+    pad_haptics_.Reopen();
     pthread_mutex_unlock(&hid_mtx_);
+}
+
+void IpcHle::SyncPadHapticsLocked() {
+    for (uint32_t i = 0u; i < platform::kMaxControllers; ++i) {
+        const auto& sl = pads_.Slot(i);
+        pad_haptics_.SetPad(i, sl.user_id, sl.handle, sl.port_type);
+    }
+}
+
+void IpcHle::SubmitVibration(uint32_t handle, const platform::haptics::VibrationValue& value, uint64_t mode) {
+    uint32_t player = 0u, side = 0u;
+    if (!platform::haptics::PlayerAndSide(handle, &player, &side)) return;
+    // Vibration not permitted (PermitVibration(false)): the pad stays still.
+    pad_haptics_.Submit(player, side,
+                        hid_vibration_permitted_.load(std::memory_order_relaxed) ? value
+                                                                                  : platform::haptics::VibrationValue{},
+                        mode);
+}
+
+bool IpcHle::HandleHidVibration(uint32_t cmd_id, const uint32_t* args, uint32_t* tls, bool is_domain) {
+    using platform::haptics::VibrationValue;
+    auto value_at = [](const uint32_t* words) {
+        VibrationValue v;
+        std::memcpy(&v, words, sizeof(v));
+        return v;
+    };
+    // The handles and the values as two pointer buffers (X descriptors), one value per handle.
+    auto send_arrays = [&](uint64_t mode) {
+        uint64_t hva = 0, hsz = 0, vva = 0, vsz = 0;
+        if (fastmem_base_ == nullptr || !GetCmifSendBuffer(tls, 0, &hva, &hsz) ||
+            !GetCmifSendBuffer(tls, 1, &vva, &vsz)) {
+            return;
+        }
+        const size_t n = std::min<size_t>(std::min<size_t>(hsz / 4u, vsz / sizeof(VibrationValue)), 16u);
+        for (size_t i = 0; i < n; ++i) {
+            uint32_t handle = 0u;
+            VibrationValue v;
+            std::memcpy(&handle, fastmem_base_ + hva + i * 4u, 4);
+            std::memcpy(&v, fastmem_base_ + vva + i * sizeof(VibrationValue), sizeof(v));
+            SubmitVibration(handle, v, mode);
+        }
+    };
+    switch (cmd_id) {
+    case 201: // SendVibrationValue(handle, VibrationValue, aruid)
+        SubmitVibration(args[0], value_at(&args[1]), 0u);
+        break;
+    case 202: { // GetActualVibrationValue(handle, aruid) -> VibrationValue
+        uint32_t player = 0u, side = 0u;
+        VibrationValue v;
+        if (platform::haptics::PlayerAndSide(args[0], &player, &side)) v = pad_haptics_.Last(player, side);
+        uint32_t out[4];
+        std::memcpy(out, &v, sizeof(out));
+        WriteCmifResponse(tls, kResultSuccess, 0, out, 4, is_domain);
+        return true;
+    }
+    case 204: // PermitVibration(bool)
+        hid_vibration_permitted_.store((args[0] & 0xFFu) != 0u, std::memory_order_relaxed);
+        break;
+    case 205: { // IsVibrationPermitted -> bool
+        const uint32_t out[2] = {hid_vibration_permitted_.load(std::memory_order_relaxed) ? 1u : 0u, 0u};
+        WriteCmifResponse(tls, kResultSuccess, 0, out, 2, is_domain);
+        return true;
+    }
+    case 206: // SendVibrationValues(aruid, handles[], values[])
+        send_arrays(0u);
+        break;
+    case 211: { // IsVibrationDeviceMounted(handle, aruid) -> bool
+        uint32_t player = 0u, side = 0u;
+        const uint32_t out[2] = {platform::haptics::PlayerAndSide(args[0], &player, &side) ? 1u : 0u, 0u};
+        WriteCmifResponse(tls, kResultSuccess, 0, out, 2, is_domain);
+        return true;
+    }
+    case 213: { // SendVibrationValueInMode (Switch 2): handle, u32 mode, VibrationValue, aruid
+        const uint32_t mode = args[1];
+        const VibrationValue v = value_at(&args[2]);
+        auto in = [](float x, float lo, float hi) { return x >= lo && x <= hi; };
+        if (mode <= 2u && in(v.amp_low, 0.0f, 1.0f) && in(v.amp_high, 0.0f, 1.0f) &&
+            in(v.freq_low, 0.0f, 4000.0f) && in(v.freq_high, 0.0f, 4000.0f)) {
+            SubmitVibration(args[0], v, mode);
+        }
+        break;
+    }
+    case 214: // SendVibrationValuesInMode (Switch 2): u64 mode, aruid, handles[], values[]
+        send_arrays(static_cast<uint64_t>(args[0]) | (static_cast<uint64_t>(args[1]) << 32));
+        break;
+    default:
+        return false;
+    }
+    WriteCmifResponse(tls, kResultSuccess, 0, nullptr, 0, is_domain);
+    return true;
 }
 
 uint32_t IpcHle::PollDualSenseButtons() {
@@ -1066,6 +1159,7 @@ void IpcHle::UpdateHidSharedMemory(uint64_t guest_va) {
             }
         }
     }
+    SyncPadHapticsLocked();
 
     const PadSample& pad = pad_samples[0];
     const uint32_t b = pad.buttons;
@@ -4606,6 +4700,7 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
                 WriteCmifResponse(tls, kResultSuccess, 0, nullptr, 0, false);
                 return kResultSuccess;
             }
+            if (HandleHidVibration(cmd_id, args, tls, false)) return kResultSuccess;
             if (cmd_id == 0 && (args[0] != 0 || ((tls[1] >> 31) & 1u) != 0)) {
                 // Real Horizon hid::CreateAppletResource(aruid) -> move handle to IAppletResource
                 const uint32_t h = AllocHandle(ServiceKind::Hid);
@@ -4725,10 +4820,6 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
                 WriteCmifResponse(tls, kResultSuccess, h, nullptr, 0, false);
                 return kResultSuccess;
             }
-            if (cmd_id == 213) { // SendVibrationValueInMode (Switch 2)
-                WriteCmifResponse(tls, kResultSuccess, 0, nullptr, 0, false);
-                return kResultSuccess;
-            }
             if (cmd_id == 220) { // IsOunceVibrationDeviceMounted (Switch 2)
                 const uint32_t out[2] = {1u, 0u};
                 WriteCmifResponse(tls, kResultSuccess, 0, out, 2, false);
@@ -4738,6 +4829,7 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
             WriteCmifResponse(tls, kResultSuccess, 0, zero, 4, false);
             return kResultSuccess;
         } else {
+            if (dom_kind == DomainObjKind::Root && HandleHidVibration(cmd_id, args, tls, true)) return kResultSuccess;
             if (dom_kind == DomainObjKind::Root && cmd_id == 0) { // CreateAppletResource
                 WriteCmifResponse(tls, kResultSuccess, 0, nullptr, 0, true,
                                   alloc_dom_obj(DomainObjKind::HidAppletResource));
@@ -4834,10 +4926,6 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
             }
             if (dom_kind == DomainObjKind::Root && cmd_id == 203) {
                 WriteCmifResponse(tls, kResultSuccess, 0, nullptr, 0, true, alloc_dom_obj(DomainObjKind::Generic));
-                return kResultSuccess;
-            }
-            if (dom_kind == DomainObjKind::Root && cmd_id == 213) { // SendVibrationValueInMode (Switch 2)
-                WriteCmifResponse(tls, kResultSuccess, 0, nullptr, 0, true);
                 return kResultSuccess;
             }
             if (dom_kind == DomainObjKind::Root && cmd_id == 220) { // IsOunceVibrationDeviceMounted (Switch 2)

@@ -52,6 +52,7 @@ add_executable(mariachii-ps5
     platform/ps5/video_out.cpp
     platform/ps5/flip_observer.cpp
     platform/ps5/audio_out.cpp
+    platform/ps5/pad_haptics.cpp
     audio/audren_mixer.cpp
     video/nx2_vdec.cpp
     memory/guest_memory.cpp

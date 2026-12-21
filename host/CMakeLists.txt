@@ -60,6 +60,7 @@ add_library(mariachii_host_core STATIC
     "${MARIACHII_ROOT}/platform/ps5/log.cpp"
     "${MARIACHII_ROOT}/platform/memory_account.cpp"
     "${MARIACHII_ROOT}/platform/ps5/audio_out.cpp"
+    "${MARIACHII_ROOT}/platform/ps5/pad_haptics.cpp"
     "${MARIACHII_ROOT}/audio/audren_mixer.cpp"
     "${MARIACHII_ROOT}/video/nx2_vdec.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/video_out_stub.cpp"
@@ -178,6 +179,7 @@ add_executable(mariachii-run-nro
     "${MARIACHII_ROOT}/gpu/parallel_recorder_frame.cpp"
     "${MARIACHII_ROOT}/shader/pipeline_cache.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/core_sched_test.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/hd_haptics_test.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/multipad_test.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/run_nro_main.cpp"
 )
@@ -328,6 +330,8 @@ add_test(NAME mariachii_handle_footprint COMMAND mariachii-handle-footprint)
 
 add_test(NAME mariachii_core_sched COMMAND mariachii-run-nro --core-sched-self-test)
 set_tests_properties(mariachii_core_sched PROPERTIES TIMEOUT 15)
+add_test(NAME mariachii_hd_haptics COMMAND mariachii-run-nro --hd-haptics-self-test)
+set_tests_properties(mariachii_hd_haptics PROPERTIES TIMEOUT 15)
 add_test(NAME mariachii_multipad_8p COMMAND mariachii-run-nro --multipad-self-test)
 add_test(NAME mariachii_local_content_status COMMAND mariachii-run-nro --local-content-self-test)
 set_tests_properties(mariachii_multipad_8p mariachii_local_content_status PROPERTIES TIMEOUT 15)

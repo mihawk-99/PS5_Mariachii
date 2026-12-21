@@ -18,7 +18,7 @@ ARCHIVE = ROOT / "dist/Mariachii-PS5.zip"
 LICENSES = (
     "Apache-2.0", "BSD-3-Clause", "BSL-1.0", "CC-BY-4.0", "CC0-1.0", "FreeBSD",
     "LGPL-2.1", "LLVM", "LLVM-runtimes", "Library-components", "Lichii-history", "MIT", "MPL-2.0",
-    "Media-components", "Mesa", "Mesa-components", "Opus",
+    "Media-components", "Mesa", "Mesa-components", "Opus", "RenHDrum",
     "SDK-platform", "SPIRV-Headers", "Zstandard", "dav1d", "fmt", "stb",
 )
 STATIC_UI = (
