@@ -1437,6 +1437,192 @@ void TestPhase2NupVdecAndNativeOrder() {
     std::printf("  PASS (NPDM S2 ACID, 3-layer Switch 2 Edition NUP, VDEC held-release re-anchor OK)\n");
 }
 
+void TestVdecDecodesAheadWhileWaiting() {
+    std::printf("[TEST] VDEC decodes ahead while the next frame waits for its time...\n");
+    video::Nx2VideoEngine vdec;
+    vdec.Init(
+        [](uint32_t id, video::VdecImageTarget* out, void*) -> bool {
+            out->image_id = id;
+            out->width = 64u;
+            out->height = 64u;
+            out->pitch = 64u;
+            out->size = 64u * 64u;
+            return true;
+        },
+        nullptr, nullptr, nullptr);
+    const uint8_t annexb_cfg[] = {0u, 0u, 0u, 1u, 0x67u, 0x42u, 0x00u, 0x1Eu};
+    vdec.Configure("video/avc", 64u, 64u, 100u, annexb_cfg, sizeof(annexb_cfg));
+    vdec.Start();
+    vdec.RegisterOrReleaseBuffer(1u, false, 1u);
+    vdec.RegisterOrReleaseBuffer(2u, false, 1u);
+    // Six packets 100 ms apart: after frame 0, frame 1 waits 100 ms with image 2 free.
+    constexpr uint64_t kPackets = 6u;
+    uint64_t sid = 0u;
+    const uint8_t pkt[8] = {0u, 0u, 0u, 1u, 0x65u, 0x88u, 0x84u, 0x00u};
+    for (uint64_t i = 0; i < kPackets; ++i) {
+        CHECK(vdec.SubmitInput(pkt, sizeof(pkt), i * 100000ull, false, &sid), "vdec submit %llu",
+              static_cast<unsigned long long>(i));
+    }
+    video::VdecOutputInfo o0{};
+    for (int i = 0; i < 100 && !vdec.GetOutputInfo(&o0, 1u); ++i) usleep(2000);
+    CHECK(o0.pts_us == 0ull, "vdec frame 0 mismatch (img=%u pts=%llu)", o0.image,
+          static_cast<unsigned long long>(o0.pts_us));
+    // While frame 1 waits, the decoder thread decodes every queued packet.
+    for (int i = 0; i < 25 && vdec.DecodedFrames() < kPackets; ++i) usleep(2000);
+    CHECK(vdec.DecodedFrames() == kPackets, "vdec decoded %llu of %llu packets while frame 1 waited",
+          static_cast<unsigned long long>(vdec.DecodedFrames()), static_cast<unsigned long long>(kPackets));
+    // Decoding ahead keeps the pacing: frame 1 is not handed out before its time.
+    CHECK(vdec.CompletedSyncpt() == 101u, "vdec handed frame 1 early (syncpt %u, want 101)",
+          vdec.CompletedSyncpt());
+    video::VdecOutputInfo o1{};
+    for (int i = 0; i < 150 && !vdec.GetOutputInfo(&o1, 2u); ++i) usleep(2000);
+    CHECK(o1.pts_us == 100000ull, "vdec frame 1 dropped or out of order (pts=%llu, want 100000)",
+          static_cast<unsigned long long>(o1.pts_us));
+    vdec.Shutdown();
+    std::printf("  PASS (%llu packets decoded while frame 1 waited, frame 1 on time)\n",
+                static_cast<unsigned long long>(kPackets));
+}
+
+void TestVdecProgressNeverStepsBack() {
+    std::printf("[TEST] VDEC progress reports never step the guest syncpoint back...\n");
+    // Stands in for the guest syncpoint the progress callback stores into. Every other report is
+    // held for 200 us before its store, as a report preempted between reading the value and
+    // storing it would be; a report that read an older value must not land after a newer one.
+    struct Probe {
+        std::atomic<uint32_t> stored{0u};
+        std::atomic<uint32_t> reports{0u};
+        std::atomic<uint32_t> steps_back{0u};
+        std::atomic<uint32_t> worst_prev{0u};
+        std::atomic<uint32_t> worst_sp{0u};
+    } probe;
+    video::Nx2VideoEngine vdec;
+    vdec.Init(
+        [](uint32_t id, video::VdecImageTarget* out, void*) -> bool {
+            out->image_id = id;
+            out->width = 64u;
+            out->height = 64u;
+            out->pitch = 64u;
+            out->size = 64u * 64u;
+            return true;
+        },
+        nullptr,
+        [](uint32_t sp, bool, void* u) {
+            auto* pr = static_cast<Probe*>(u);
+            if ((pr->reports.fetch_add(1u, std::memory_order_relaxed) & 1u) != 0u) usleep(200);
+            const uint32_t prev = pr->stored.exchange(sp, std::memory_order_acq_rel);
+            if (sp < prev) {
+                pr->steps_back.fetch_add(1u, std::memory_order_relaxed);
+                pr->worst_prev.store(prev, std::memory_order_relaxed);
+                pr->worst_sp.store(sp, std::memory_order_relaxed);
+            }
+        },
+        &probe);
+    const uint8_t annexb_cfg[] = {0u, 0u, 0u, 1u, 0x67u, 0x42u, 0x00u, 0x1Eu};
+    vdec.Configure("video/avc", 64u, 64u, 100u, annexb_cfg, sizeof(annexb_cfg));
+    vdec.Start();
+    vdec.RegisterOrReleaseBuffer(1u, false, 1u);
+    vdec.RegisterOrReleaseBuffer(2u, false, 1u);
+    // A player: keeps the input queue full, takes each output and releases it at once. Frames are
+    // 1 ms apart, so the decoder thread fills ahead while the worker hands frames out.
+    constexpr uint32_t kFrames = 400u;
+    const uint8_t pkt[8] = {0u, 0u, 0u, 1u, 0x65u, 0x88u, 0x84u, 0x00u};
+    uint32_t submitted = 0u;
+    uint32_t received = 0u;
+    uint64_t presents = 1u;
+    uint64_t sid = 0u;
+    for (int spin = 0; spin < 50000 && received < kFrames; ++spin) {
+        while (submitted < kFrames &&
+               vdec.SubmitInput(pkt, sizeof(pkt), static_cast<uint64_t>(submitted) * 1000ull, false, &sid)) {
+            ++submitted;
+        }
+        video::VdecOutputInfo o{};
+        if (vdec.GetOutputInfo(&o, presents)) {
+            ++received;
+            ++presents;
+            vdec.RegisterOrReleaseBuffer(o.image, true, presents);
+        } else {
+            usleep(100);
+        }
+    }
+    vdec.Shutdown();
+    CHECK(received >= kFrames / 2u, "vdec handed out only %u of %u frames", received, kFrames);
+    CHECK(probe.steps_back.load() == 0u, "vdec syncpoint stepped back %u times (%u after %u) in %u reports",
+          probe.steps_back.load(), probe.worst_sp.load(), probe.worst_prev.load(), probe.reports.load());
+    std::printf("  PASS (%u frames, %u progress reports, syncpoint never stepped back)\n", received,
+                probe.reports.load());
+}
+
+void TestVdecClockFollowsStalledPlayer() {
+    std::printf("[TEST] VDEC clock moves on after the player stalls instead of skipping frames...\n");
+    video::Nx2VideoEngine vdec;
+    vdec.Init(
+        [](uint32_t id, video::VdecImageTarget* out, void*) -> bool {
+            out->image_id = id;
+            out->width = 64u;
+            out->height = 64u;
+            out->pitch = 64u;
+            out->size = 64u * 64u;
+            return true;
+        },
+        nullptr, nullptr, nullptr);
+    const uint8_t annexb_cfg[] = {0u, 0u, 0u, 1u, 0x67u, 0x42u, 0x00u, 0x1Eu};
+    vdec.Configure("video/avc", 64u, 64u, 100u, annexb_cfg, sizeof(annexb_cfg));
+    vdec.Start();
+    vdec.RegisterOrReleaseBuffer(1u, false, 1u);
+    vdec.RegisterOrReleaseBuffer(2u, false, 1u);
+    // 60 fps packets; the queue is kept fed so the decoder thread stays ahead.
+    constexpr uint32_t kPackets = 30u;
+    constexpr uint64_t kStepUs = 16667u;
+    const uint8_t pkt[8] = {0u, 0u, 0u, 1u, 0x65u, 0x88u, 0x84u, 0x00u};
+    uint32_t submitted = 0u;
+    uint64_t sid = 0u;
+    auto feed = [&]() {
+        while (submitted < kPackets &&
+               vdec.SubmitInput(pkt, sizeof(pkt), static_cast<uint64_t>(submitted) * kStepUs, false, &sid)) {
+            ++submitted;
+        }
+    };
+    auto take = [&](video::VdecOutputInfo* o, uint64_t presents) {
+        for (int i = 0; i < 100; ++i) {
+            feed();
+            if (vdec.GetOutputInfo(o, presents)) return true;
+            usleep(1000);
+        }
+        return false;
+    };
+    feed();
+    uint64_t presents = 1u;
+    // The player takes frames 0 and 1 as soon as they are ready, one per image.
+    video::VdecOutputInfo older{}, newer{};
+    CHECK(take(&older, presents) && older.pts_us == 0ull, "vdec frame 0 mismatch (pts=%llu)",
+          static_cast<unsigned long long>(older.pts_us));
+    CHECK(take(&newer, presents) && newer.pts_us == kStepUs, "vdec frame 1 mismatch (pts=%llu)",
+          static_cast<unsigned long long>(newer.pts_us));
+    // Then it stalls for 200 ms on a slow frame of its own, keeping both images.
+    usleep(200000);
+    // It goes on releasing the older image and taking the next frame, one per present.
+    uint64_t prev_pts = newer.pts_us;
+    uint32_t skipped = 0u;
+    uint64_t first_gap_from = 0u, first_gap_to = 0u;
+    for (uint32_t n = 0; n < 10u; ++n) {
+        ++presents;
+        vdec.RegisterOrReleaseBuffer(older.image, true, presents);
+        video::VdecOutputInfo o{};
+        CHECK(take(&o, presents), "vdec frame after the stall %u not ready", n);
+        if (o.pts_us != prev_pts + kStepUs && skipped++ == 0u) {
+            first_gap_from = prev_pts;
+            first_gap_to = o.pts_us;
+        }
+        older = newer;
+        newer = o;
+        prev_pts = o.pts_us;
+    }
+    vdec.Shutdown();
+    CHECK(skipped == 0u, "vdec skipped frames after the player stalled (pts %llu -> %llu)",
+          static_cast<unsigned long long>(first_gap_from), static_cast<unsigned long long>(first_gap_to));
+    std::printf("  PASS (10 frames in a row after a 200 ms stall, none skipped)\n");
+}
+
 uint32_t RunA64JitTests(); // a64_jit_tests.cpp
 
 void TestImageRegistryAndGob() {
@@ -3755,6 +3941,9 @@ int main(int argc, char** argv) {
     TestNupArchiveAndRomFs();
     TestPhase2ShaderRecompilerPorts();
     TestPhase2NupVdecAndNativeOrder();
+    TestVdecDecodesAheadWhileWaiting();
+    TestVdecProgressNeverStepsBack();
+    TestVdecClockFollowsStalledPlayer();
     TestConfigQuitHotkey();
     g_failures += static_cast<int>(RunA64JitTests());
     TestTranslationPlan();

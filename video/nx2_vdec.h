@@ -37,13 +37,16 @@ struct VdecOutputInfo {
 };
 
 // Real Switch 2 nx2:vdec software video decoder (FFmpeg libavcodec + libdav1d + libswscale).
-// Supports AV1 (dav1d), VP9, VP8, and H.264/AVC on a dedicated low-priority worker thread
-// (CPUs 4,6,8,10, prio 690) with bounded input backpressure (ResultDecoderBusy), PTS pacing,
-// overtaken-frame dropping, and Tegra NV12/RGBA/block-linear output.
+// Supports AV1 (dav1d), VP9, VP8, and H.264/AVC with bounded input backpressure (ResultDecoderBusy),
+// PTS pacing, overtaken-frame dropping, and Tegra NV12/RGBA/block-linear output. Two low-priority
+// threads: the decoder thread (CPUs 1,4,5,6,8,10, prio 690) decodes up to kMaxDecodedAhead pictures
+// ahead, and the worker thread (CPUs 1,5, prio 680) writes each one into a free output image at
+// its time.
 class Nx2VideoEngine {
 public:
     static constexpr size_t kMaxQueuedInputs = 8u;
-    static constexpr size_t kMaxDecodedAhead = 3u;
+    // Decoded pictures held ahead of their time, so a slow packet does not make later frames late.
+    static constexpr size_t kMaxDecodedAhead = 8u;
 
     using ResolveImageFn = bool (*)(uint32_t image_id, VdecImageTarget* out, void* user);
     using WriteGuestFn = void (*)(uint64_t guest_addr, bool is_gpu_va, const uint8_t* src, size_t len, void* user);
@@ -114,6 +117,12 @@ private:
 
     static void* WorkerEntry(void* arg);
     void WorkerLoop();
+    static void* DecoderEntry(void* arg);
+    void DecodeLoop();
+    void NotifyProgress(bool signal_input_ready);
+    bool BusyLocked() const {
+        return (worker_started_ && worker_busy_) || (decoder_started_ && decoder_busy_);
+    }
     void FreePic(DecodedPic& p);
     void CompleteHandedLocked();
     void WriteDecodedFrame(const DecodedPic& pic, uint32_t image_id,
@@ -130,7 +139,11 @@ private:
 
     pthread_t worker_{};
     bool worker_started_ = false;
+    pthread_t decoder_{};
+    bool decoder_started_ = false;
+    bool decoder_busy_ = false;
     mutable pthread_mutex_t mtx_ = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_t progress_mtx_ = PTHREAD_MUTEX_INITIALIZER; // orders progress reports
     pthread_cond_t cv_ = PTHREAD_COND_INITIALIZER;
 
     bool quit_ = false;
@@ -157,6 +170,12 @@ private:
     static constexpr uint64_t kPacedPresents = 2u;
     static constexpr int64_t kPauseGapUs = 500000ll;
     static constexpr int64_t kMaxCatchUpUs = 500000ll;
+    // The player releases an image at each present. When it keeps both for longer than this
+    // while a frame is due (a slow frame of its own), the clock moves on by that time instead of
+    // skipping the frames that came due meanwhile.
+    static constexpr int64_t kPlayerStallUs = 66000ll;
+    static constexpr uint64_t kDecoderCpuMask = 0x0572ull; // CPUs 1,4,5,6,8,10
+    static constexpr int kCodecThreads = 6; // one per CPU of kDecoderCpuMask
 
     bool has_clock_ = false;
     int64_t clock_host0_us_ = 0;
