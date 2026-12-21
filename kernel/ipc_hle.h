@@ -9,6 +9,7 @@
 #include "loader/virtual_romfs.h"
 #include "memory/guest_memory.h"
 #include "platform/ps5/audio_out.h"
+#include "platform/ps5/pad_haptics.h"
 #include "platform/ps5/pad_state.h"
 #include "platform/ps5/video_out.h"
 #include "video/nx2_vdec.h"
@@ -152,6 +153,8 @@ public:
         on_exit_ctx_ = on_exit_ctx;
     }
     bool ExitToMenuRequested() const { return exit_to_menu_requested_.load(std::memory_order_acquire); }
+    // The guest's vibration as the pads play it (host tests read the values it was sent).
+    const platform::PadHaptics& PadHapticsState() const { return pad_haptics_; }
     using JitStatsFn = void (*)(void* ctx, uint64_t* out_compiles, uint32_t* out_reclaims);
     void SetJitStatsCallback(JitStatsFn fn, void* ctx) {
         jit_stats_fn_ = fn;
@@ -187,6 +190,11 @@ private:
     uint32_t PollDualSenseButtons();
     bool CheckQuitHotkey(uint32_t buttons);
     void UpdateHidSharedMemory(uint64_t guest_va);
+    // hid's vibration commands (201, 202, 204, 205, 206, 211, 213, 214); false: not one of them.
+    bool HandleHidVibration(uint32_t cmd_id, const uint32_t* args, uint32_t* tls, bool is_domain);
+    void SubmitVibration(uint32_t handle, const platform::haptics::VibrationValue& value, uint64_t mode);
+    // Each player's pad for its vibration; call with hid_mtx_ held.
+    void SyncPadHapticsLocked();
 
     uint8_t* fastmem_base_ = nullptr;
     uint8_t* dirty_pages_ = nullptr;
@@ -422,6 +430,8 @@ private:
     uint32_t hid_supported_npad_ids_ = 0x3FFu;
     uint64_t hid_joy_hold_type_ = 1; // Horizontal default (matches Horizon/Lichii)
     uint64_t hid_handheld_mode_ = 0;
+    std::atomic<bool> hid_vibration_permitted_{true};
+    platform::PadHaptics pad_haptics_{}; // each player's vibration
     bool hid_mouse_active_ = false;
     bool hid_keyboard_active_ = false;
     int64_t hid_slot_sample_num_[10]{1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
