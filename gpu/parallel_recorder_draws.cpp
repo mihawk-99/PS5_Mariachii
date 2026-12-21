@@ -13,7 +13,11 @@ extern "C" int scePthreadSetprio(pthread_t thread, int prio);
 namespace mariachii::gpu {
 
 void ParallelRecorder::WakeWorkers() {
-    job_epoch_.fetch_add(1, std::memory_order_seq_cst);
+    // An excluded worker can wake after the next job is set up. Taking the count from the epoch it saw
+    // keeps it out of that job, which it would otherwise run twice and complete early.
+    const uint64_t job = (job_epoch_.load(std::memory_order_relaxed) >> kJobCountBits) + 1u;
+    job_epoch_.store((job << kJobCountBits) | active_workers_.load(std::memory_order_relaxed),
+                     std::memory_order_seq_cst);
     if (workers_sleeping_.load(std::memory_order_seq_cst) > 0) {
         pthread_mutex_lock(&worker_mtx_);
         pthread_cond_broadcast(&worker_cv_);
@@ -3105,7 +3109,8 @@ void ParallelRecorder::WorkerLoop(Worker& w) {
             return;
         }
 
-        if (w.id < active_workers_.load(std::memory_order_relaxed)) {
+        const uint32_t job_workers = static_cast<uint32_t>(ep & ((1u << kJobCountBits) - 1u));
+        if (w.id < job_workers) {
             const auto kind = static_cast<WorkerJobKind>(job_kind_.load(std::memory_order_relaxed));
             if (kind == WorkerJobKind::SnapshotConstants) {
                 CopyDeferredConstants(w.id);
@@ -3133,9 +3138,8 @@ void ParallelRecorder::WorkerLoop(Worker& w) {
                 continue;
             }
             if (kind == WorkerJobKind::CustomFor) {
-                const uint32_t nw = active_workers_.load(std::memory_order_relaxed);
-                const uint32_t b0 = (pfor_count_ * w.id) / nw;
-                const uint32_t b1 = (pfor_count_ * (w.id + 1u)) / nw;
+                const uint32_t b0 = (pfor_count_ * w.id) / job_workers;
+                const uint32_t b1 = (pfor_count_ * (w.id + 1u)) / job_workers;
                 if (b0 < b1) pfor_fn_(b0, b1, w.id, pfor_user_);
                 completed_workers_.fetch_add(1, std::memory_order_release);
                 continue;

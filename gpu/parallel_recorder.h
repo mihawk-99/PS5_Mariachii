@@ -55,6 +55,8 @@ struct FrameTimings {
 class ParallelRecorder {
 public:
     static constexpr uint32_t kMaxWorkers = 4;
+    static constexpr uint32_t kJobCountBits = 3;
+    static_assert(kMaxWorkers < (1u << kJobCountBits));
     static constexpr uint32_t kFramesInFlight = 2;
     static constexpr uint32_t kMaxPassesPerFrame = 1024;
     static constexpr uint32_t kMaxSecChunksPerFrame = 1152;
@@ -2388,7 +2390,7 @@ private:
     std::vector<std::pair<uint64_t, uint64_t>> native_order_ranges_;
     std::atomic<uint32_t> next_pass_{0};
     std::atomic<uint32_t> active_workers_{0};
-    std::atomic<uint64_t> job_epoch_{0};
+    std::atomic<uint64_t> job_epoch_{0}; // (job number << kJobCountBits) | worker count, published as one word
     std::atomic<uint32_t> completed_workers_{0};
     std::atomic<uint32_t> workers_sleeping_{0};
     std::atomic<bool> stop_workers_{false};
