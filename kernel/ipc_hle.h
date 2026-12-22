@@ -394,6 +394,9 @@ private:
         uint32_t unknown170_ev = 0;
         bool completed = false;
         bool out_data_popped = false;
+        uint32_t swkbd_input_count = 0;
+        bool swkbd_utf8 = false;
+        std::string swkbd_name;
         int8_t ctrl_min_players = 1;
         int8_t ctrl_max_players = 8;
         bool ctrl_single_mode = false;

@@ -6909,6 +6909,30 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
                 return kResultSuccess;
             }
             if (cmd_id == 10) { // Start -> complete immediately & signal state + pop-out + focus regained
+                if (st.applet_id == 0x11u) { // Software keyboard: opt-in name supplied by the user.
+                    char name[128]{};
+                    if (FILE* f = std::fopen("/data/mariachii/keyboard-name.txt", "r")) {
+                        if (std::fgets(name, sizeof(name), f)) {
+                            size_t len = std::strcspn(name, "\r\n");
+                            name[len] = '\0';
+                            // Keep this small fallback unambiguous in both UTF-8 and UTF-16.
+                            bool printable = len > 0 && len <= 32;
+                            for (size_t i = 0; i < len; ++i) {
+                                const unsigned char c = static_cast<unsigned char>(name[i]);
+                                if (c < 0x20u || c > 0x7eu) printable = false;
+                            }
+                            if (printable) st.swkbd_name.assign(name, len);
+                        }
+                        std::fclose(f);
+                    }
+                    if (st.swkbd_name.empty()) {
+                        platform::Log("am: swkbd requires a printable ASCII name (1-32 chars) in /data/mariachii/keyboard-name.txt");
+                        WriteCmifResponse(tls, kResultHipcNotSupported, 0, nullptr, 0, true);
+                        return kResultSuccess;
+                    }
+                    platform::Log("am: swkbd using configured name (%zu chars, utf8=%u)",
+                                  st.swkbd_name.size(), st.swkbd_utf8 ? 1u : 0u);
+                }
                 st.completed = true;
                 am_focus_msg_sent_ = false;
                 if (st.state_changed_ev != 0 && signal_event_fn_) signal_event_fn_(signal_event_ctx_, st.state_changed_ev);
@@ -6925,6 +6949,21 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
                 return kResultSuccess;
             }
             if (cmd_id == 100 || cmd_id == 102 || cmd_id == 103) { // PushInData / PushExtraStorage / PushInteractiveInData
+                if (cmd_id == 100 && st.applet_id == 0x11u && is_domain && sfci_pos >= 4u) {
+                    const uint32_t dom_hdr0 = tls[sfci_pos - 4u];
+                    const uint32_t num_in_objs = (dom_hdr0 >> 8) & 0xFFu;
+                    const uint32_t data_len = (dom_hdr0 >> 16) & 0xFFFFu;
+                    const uint32_t obj_pos = sfci_pos + ((data_len + 3u) >> 2);
+                    if (num_in_objs >= 1u && obj_pos < 64u) {
+                        const auto it = am_storages_.find(tls[obj_pos]);
+                        // The second input storage is KeyboardConfig. IsUseUtf8 is at 0x3BD.
+                        if (st.swkbd_input_count == 1u && it != am_storages_.end() &&
+                            it->second && it->second->size() > 0x3BDu) {
+                            st.swkbd_utf8 = (*it->second)[0x3BDu] != 0u;
+                        }
+                    }
+                    ++st.swkbd_input_count;
+                }
                 if (cmd_id == 100 && st.applet_id == 0x0Cu && is_domain && sfci_pos >= 4u) {
                     const uint32_t dom_hdr0 = tls[sfci_pos - 4u];
                     const uint32_t num_in_objs = (dom_hdr0 >> 8) & 0xFFu;
@@ -7004,6 +7043,13 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
                     static constexpr uint32_t kUid[4] = {0x4D415249u, 0x41434849u, 1u, 0u};
                     buf->assign(24u, 0u);
                     std::memcpy(buf->data() + 8, kUid, 16);
+                } else if (st.applet_id == 0x11u && !st.swkbd_name.empty()) {
+                    // swkbd normal output: 0x7D8 bytes, u32 result (0=OK), then text.
+                    buf->assign(0x7D8u, 0u);
+                    for (size_t i = 0; i < st.swkbd_name.size(); ++i) {
+                        const size_t dst = 4u + i * (st.swkbd_utf8 ? 1u : 2u);
+                        (*buf)[dst] = static_cast<uint8_t>(st.swkbd_name[i]);
+                    }
                 } else {
                     buf->assign(16u, 0u);
                 }
