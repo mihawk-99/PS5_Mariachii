@@ -6926,12 +6926,11 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
                         std::fclose(f);
                     }
                     if (st.swkbd_name.empty()) {
-                        platform::Log("am: swkbd requires a printable ASCII name (1-32 chars) in /data/mariachii/keyboard-name.txt");
-                        WriteCmifResponse(tls, kResultHipcNotSupported, 0, nullptr, 0, true);
-                        return kResultSuccess;
+                        platform::Log("am: swkbd no configured name; returning Cancel");
+                    } else {
+                        platform::Log("am: swkbd using configured name (%zu chars, utf8=%u)",
+                                      st.swkbd_name.size(), st.swkbd_utf8 ? 1u : 0u);
                     }
-                    platform::Log("am: swkbd using configured name (%zu chars, utf8=%u)",
-                                  st.swkbd_name.size(), st.swkbd_utf8 ? 1u : 0u);
                 }
                 st.completed = true;
                 am_focus_msg_sent_ = false;
@@ -7043,9 +7042,10 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
                     static constexpr uint32_t kUid[4] = {0x4D415249u, 0x41434849u, 1u, 0u};
                     buf->assign(24u, 0u);
                     std::memcpy(buf->data() + 8, kUid, 16);
-                } else if (st.applet_id == 0x11u && !st.swkbd_name.empty()) {
-                    // swkbd normal output: 0x7D8 bytes, u32 result (0=OK), then text.
+                } else if (st.applet_id == 0x11u) {
+                    // swkbd normal output: 0x7D8 bytes, u32 result (0=OK, 1=Cancel), then text.
                     buf->assign(0x7D8u, 0u);
+                    (*buf)[0] = st.swkbd_name.empty() ? 1u : 0u;
                     for (size_t i = 0; i < st.swkbd_name.size(); ++i) {
                         const size_t dst = 4u + i * (st.swkbd_utf8 ? 1u : 2u);
                         (*buf)[dst] = static_cast<uint8_t>(st.swkbd_name[i]);
