@@ -6916,7 +6916,8 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
                             size_t len = std::strcspn(name, "\r\n");
                             name[len] = '\0';
                             // Keep this small fallback unambiguous in both UTF-8 and UTF-16.
-                            bool printable = len > 0 && len <= 32;
+                            bool printable = len >= st.swkbd_min_length &&
+                                             len <= st.swkbd_max_length;
                             for (size_t i = 0; i < len; ++i) {
                                 const unsigned char c = static_cast<unsigned char>(name[i]);
                                 if (c < 0x20u || c > 0x7eu) printable = false;
@@ -6926,7 +6927,8 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
                         std::fclose(f);
                     }
                     if (st.swkbd_name.empty()) {
-                        platform::Log("am: swkbd no configured name; returning Cancel");
+                        platform::Log("am: swkbd no valid configured name (length %u..%u); returning Cancel",
+                                      st.swkbd_min_length, st.swkbd_max_length);
                     } else {
                         platform::Log("am: swkbd using configured name (%zu chars, utf8=%u)",
                                       st.swkbd_name.size(), st.swkbd_utf8 ? 1u : 0u);
@@ -6955,10 +6957,37 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
                     const uint32_t obj_pos = sfci_pos + ((data_len + 3u) >> 2);
                     if (num_in_objs >= 1u && obj_pos < 64u) {
                         const auto it = am_storages_.find(tls[obj_pos]);
-                        // The second input storage is KeyboardConfig. IsUseUtf8 is at 0x3BD.
-                        if (st.swkbd_input_count == 1u && it != am_storages_.end() &&
-                            it->second && it->second->size() > 0x3BDu) {
-                            st.swkbd_utf8 = (*it->second)[0x3BDu] != 0u;
+                        if (it != am_storages_.end() && it->second) {
+                            const auto& data = *it->second;
+                            if (st.swkbd_input_count == 0u && data.size() >= 12u) {
+                                // CommonArguments::library_version is the third u32.
+                                std::memcpy(&st.swkbd_version, data.data() + 8u, sizeof(uint32_t));
+                            } else if (st.swkbd_input_count == 1u) {
+                                // Switch 2 revision 0x140010 uses UTF-8 despite the legacy flag.
+                                // Revision 0x160012 moves the flag to 0x3AA.
+                                if (st.swkbd_version == 0x140010u) {
+                                    st.swkbd_utf8 = true;
+                                } else {
+                                    const size_t flag_offset = st.swkbd_version == 0x160012u ? 0x3AAu : 0x3BDu;
+                                    if (data.size() > flag_offset) st.swkbd_utf8 = data[flag_offset] != 0u;
+                                }
+                                const size_t text_check_offset = st.swkbd_version == 0x160012u ? 0x48Du : 0x3D0u;
+                                if (data.size() > text_check_offset) {
+                                    st.swkbd_text_check = data[text_check_offset] != 0u;
+                                }
+                                if (data.size() >= 0x3B4u) {
+                                    uint32_t min_length = 0;
+                                    uint32_t max_length = 0;
+                                    std::memcpy(&max_length, data.data() + 0x3ACu, sizeof(uint32_t));
+                                    std::memcpy(&min_length, data.data() + 0x3B0u, sizeof(uint32_t));
+                                    if (max_length > 0u) st.swkbd_max_length = std::min(max_length, 32u);
+                                    st.swkbd_min_length = std::max(min_length, 1u);
+                                }
+                                platform::Log("am: swkbd config version=0x%x size=%zu utf8=%u text_check=%u length=%u..%u",
+                                              st.swkbd_version, data.size(), st.swkbd_utf8 ? 1u : 0u,
+                                              st.swkbd_text_check ? 1u : 0u,
+                                              st.swkbd_min_length, st.swkbd_max_length);
+                            }
                         }
                     }
                     ++st.swkbd_input_count;

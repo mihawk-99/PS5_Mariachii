@@ -395,7 +395,11 @@ private:
         bool completed = false;
         bool out_data_popped = false;
         uint32_t swkbd_input_count = 0;
+        uint32_t swkbd_version = 0;
+        uint32_t swkbd_min_length = 1;
+        uint32_t swkbd_max_length = 32;
         bool swkbd_utf8 = false;
+        bool swkbd_text_check = false;
         std::string swkbd_name;
         int8_t ctrl_min_players = 1;
         int8_t ctrl_max_players = 8;
