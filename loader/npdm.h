@@ -15,6 +15,7 @@ struct NpdmInfo {
     uint64_t program_id = 0;
     uint8_t main_thread_priority = 44;
     uint8_t main_thread_core = 0;
+    uint64_t core_mask = 0; // CPU cores the kernel capabilities allow; 0 when they do not say
     uint32_t system_resource_size = 0;
     uint32_t main_thread_stack_size = 0;
     char name[17] = {};

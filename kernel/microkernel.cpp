@@ -3453,7 +3453,7 @@ bool Microkernel::TryHandleFastSvc(cpu::CpuState& state, uint32_t cur_core) {
         const uint64_t sub_id = state.x[3];
         uint64_t val = 0;
         switch (info_type) {
-        case 0: val = 0x3Fu; break;
+        case 0: val = allowed_core_mask_; break;
         case 1: val = 0x0000FFFFFFFFFFFFull; break;
         case 2: val = kAliasBaseVa; break;
         case 3: val = kAliasRegionSize; break;
@@ -4516,7 +4516,7 @@ bool Microkernel::HandleSvc(cpu::CpuState& state) {
         const uint64_t sub_id = state.x[3];
         uint64_t val = 0;
         switch (info_type) {
-        case 0: val = 0x3Fu; break;                                  // CoreMask (6 Switch 2 app cores)
+        case 0: val = allowed_core_mask_; break;                     // CoreMask
         case 1: val = 0x0000FFFFFFFFFFFFull; break;                  // PriorityMask
         case 2: val = kAliasBaseVa; break;                           // AliasRegionAddress
         case 3: val = kAliasRegionSize; break;                       // AliasRegionSize (8 GiB)

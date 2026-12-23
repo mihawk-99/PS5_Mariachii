@@ -127,6 +127,10 @@ public:
     void SetProgramId(uint64_t program_id) { program_id_ = program_id; ipc_.SetProgramId(program_id); }
     uint64_t ProgramId() const { return program_id_; }
     void SetMainThreadPriority(int32_t prio) { main_thread_prio_ = prio; }
+    // Cores reported to the title. A title built for fewer cores sizes its per-core tables for those only.
+    void SetAllowedCores(uint64_t mask) {
+        if ((mask & 0x3Fu) != 0u) allowed_core_mask_ = mask & 0x3Fu;
+    }
     // TotalMemorySize reported to the guest (GetInfo 6; GetInfo 21 = this minus 128 MiB system part).
     static constexpr uint64_t kDefaultGuestTotalMem = 9809ull * 1024 * 1024; // Switch 2 app pool
     static constexpr uint64_t HeapBaseVa() { return kHeapBaseVa; }
@@ -338,6 +342,7 @@ private:
     uint64_t main_thread_core_mask_ = 0x1u;
     pthread_t main_host_thread_{};
     bool main_host_thread_valid_ = false;
+    uint64_t allowed_core_mask_ = 0x3Fu;
 
     struct CvWaiter {
         uint64_t cv_addr = 0;

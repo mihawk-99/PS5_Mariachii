@@ -48,6 +48,19 @@ NpdmInfo ParseNpdmBuffer(const uint8_t* data, size_t size) {
     }
     std::memcpy(&info.program_id, &data[aci_off + 0x10], 8);
     info.ok = info.program_id != 0;
+
+    // Kernel capabilities: a ThreadInfo entry ends in 0b0111 and holds the lowest and highest core in its top 16 bits.
+    if (aci_size < 0x38 || static_cast<uint64_t>(aci_off) + 0x38 > size) return info;
+    const uint64_t caps_off = static_cast<uint64_t>(aci_off) + ReadU32(&data[aci_off + 0x30]);
+    const uint32_t caps_size = ReadU32(&data[aci_off + 0x34]);
+    if (caps_off + caps_size > size) return info;
+    for (uint32_t i = 0; i + 4 <= caps_size; i += 4) {
+        const uint32_t cap = ReadU32(&data[caps_off + i]);
+        if ((cap & 0xFu) != 0x7u) continue;
+        const uint32_t low = (cap >> 16) & 0xFFu, high = cap >> 24;
+        if (low <= high && high < 64u) info.core_mask = (~0ull >> (63u - high)) & (~0ull << low);
+        break;
+    }
     return info;
 }
 

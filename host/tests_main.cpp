@@ -2068,6 +2068,20 @@ void TestPhase2NupVdecAndNativeOrder() {
               "Switch 1 NPDM parse mismatch");
         CHECK(i2.ok && i2.is_switch2 && i2.program_id == 0x0400000000020001ull,
               "Switch 2 NPDM parse mismatch");
+        CHECK(i1.core_mask == 0u, "NPDM without capabilities must not name cores");
+
+        // Kernel capabilities: an unrelated entry, then ThreadInfo with a core range.
+        auto with_cores = [&](uint32_t low, uint32_t high) {
+            auto npdm = make_npdm(0x0100000000020000ull, false);
+            const uint32_t aci_sz = 0x48u, caps[4] = {0x40u, 8u, 0x5FFFu, high << 24 | low << 16 | 0x73B7u};
+            std::memcpy(npdm.data() + 0x74, &aci_sz, 4);
+            std::memcpy(npdm.data() + 0x80 + 0x30, caps, 8);
+            std::memcpy(npdm.data() + 0x80 + 0x40, caps + 2, 8);
+            return loader::ParseNpdmBuffer(npdm.data(), npdm.size()).core_mask;
+        };
+        CHECK(with_cores(0u, 2u) == 0x7u && with_cores(0u, 5u) == 0x3Fu && with_cores(1u, 63u) == ~1ull,
+              "NPDM core range mismatch");
+        CHECK(with_cores(3u, 2u) == 0u && with_cores(0u, 64u) == 0u, "NPDM accepted a bad core range");
     }
 
     // 2. Switch 2 Edition NUP: Base (S1) + Update with exefs_dir -> program/1/exefs & romfs_dir=UINT32_MAX (#3272a)

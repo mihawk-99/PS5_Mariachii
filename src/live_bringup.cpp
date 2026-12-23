@@ -379,11 +379,13 @@ bool RunLiveTitleBringUp(memory::GuestMemory& mem, const char* title_name, const
         if (npdm.ok) {
             kernel->SetProgramId(npdm.program_id);
             kernel->SetMainThreadPriority(npdm.main_thread_priority);
+            kernel->SetAllowedCores(npdm.core_mask);
             kernel->SetSystemResourceSize(npdm.system_resource_size);
-            platform::Log("bringup: npdm name=%s program_id=%016llX prio=%u core=%u stack=0x%x sys_res=0x%x sw2=%u",
+            platform::Log("bringup: npdm name=%s program_id=%016llX prio=%u core=%u stack=0x%x sys_res=0x%x sw2=%u cores=0x%llx",
                           npdm.name, static_cast<unsigned long long>(npdm.program_id),
                           npdm.main_thread_priority, npdm.main_thread_core, npdm.main_thread_stack_size,
-                          npdm.system_resource_size, npdm.is_switch2 ? 1u : 0u);
+                          npdm.system_resource_size, npdm.is_switch2 ? 1u : 0u,
+                          static_cast<unsigned long long>(npdm.core_mask));
             if (npdm.main_thread_stack_size > loader::MultiNsoLoader::kStackSize) {
                 platform::Log("bringup: WARN | npdm main stack 0x%x > fixed 0x%zx", npdm.main_thread_stack_size,
                               loader::MultiNsoLoader::kStackSize);
