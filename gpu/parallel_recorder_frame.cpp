@@ -15,7 +15,7 @@
 #include "platform/hot_config.h"
 #include "platform/hot_loader.h"
 #include "platform/ps5/log.h"
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 #include "ui/perf_overlay.h"
 #include <ps5platform/kernel.h>
 extern "C" int scePthreadSetprio(pthread_t thread, int prio);
@@ -26,7 +26,7 @@ extern "C" int scePthreadSetprio(pthread_t thread, int prio);
 #include <cstring>
 #include <immintrin.h>
 
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 extern "C" int sceKernelUsleep(uint32_t microseconds);
 #else
 #include <unistd.h>
@@ -139,7 +139,7 @@ static inline void FrameSpinOrBackoff(uint32_t& spins, uint32_t spin_limit = 163
         sched_yield();
         ++spins;
     } else {
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
         usleep(50);
 #else
         sceKernelUsleep(50);
@@ -305,7 +305,7 @@ void ParallelRecorder::FlushDeferredPrevDrain() {
     }
 }
 
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 // Called only by the GPU producer while the renderer is idle. Borrow the
 // uncomposited image, never a swapchain image or a synthetic game submission.
 void ParallelRecorder::PresentIdleKeyboard(bool entering, uint64_t tick) {
@@ -502,7 +502,7 @@ FrameTimings ParallelRecorder::RenderFrameParallel(const std::vector<PassBatch>&
     int32_t pass_image_seen = 0;
     // A restored comparison needs the final image, sparse probes and full
     // targets from the same render. Keep each transfer in its own range.
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
     const bool compare_targets =
         (live_pass_image_va == UINT64_MAX) && (frame_probes_ != nullptr || readback_buf_.Capacity() > (16ull << 20));
 #else
@@ -6905,7 +6905,7 @@ FrameTimings ParallelRecorder::RenderFrameParallel(const std::vector<PassBatch>&
                      present_crop_w_ <= sr.width && present_crop_h_ <= sr.height) {
                 fg_src_w = present_crop_w_; fg_src_h = present_crop_h_;
             }
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
             if (use_wsi) keyboard_surface_ = {swap_slot, sr.image, sr.rt_va, sr.last_render_frame,
                                               fg_src_w, fg_src_h, present_flip_v_};
 #endif
@@ -7044,7 +7044,7 @@ FrameTimings ParallelRecorder::RenderFrameParallel(const std::vector<PassBatch>&
         RecordNativeBurst(native_request, target_image, use_wsi && blitted_to_wsi && !fg_decoupled &&
                           !sync_wait && !fg_fused && fg_dst_w == kRtWidth && fg_dst_h == kRtHeight);
 #endif
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     if (!fg_decoupled && !frame_probes_ && perf_overlay_ && perf_overlay_->IsVisible() &&
         target_view != VK_NULL_HANDLE) {
         perf_overlay_->Render(primary_cb_, target_view, kRtWidth, kRtHeight, cur_slot_);
@@ -7087,7 +7087,7 @@ FrameTimings ParallelRecorder::RenderFrameParallel(const std::vector<PassBatch>&
                                  0, 0, nullptr, 0, nullptr, 1, &to_next);
     }
 
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     if (frame_probes_ && perf_overlay_ && perf_overlay_->IsVisible() && target_view != VK_NULL_HANDLE) {
         perf_overlay_->Render(primary_cb_, target_view, kRtWidth, kRtHeight, cur_slot_);
     }
@@ -7422,7 +7422,7 @@ FrameTimings ParallelRecorder::RenderFrameParallel(const std::vector<PassBatch>&
             pi.swapchainCount = 1;
             pi.pSwapchains = &ctx_->swapchain;
             pi.pImageIndices = &swap_idx;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
             // The first QueuePresent spawns the driver flip thread, which
             // inherits our affinity. Preserve the actual caller (renderer
             // or synchronous fallback) even if the first present fails.
@@ -7444,7 +7444,7 @@ FrameTimings ParallelRecorder::RenderFrameParallel(const std::vector<PassBatch>&
             ok = queued == VK_SUCCESS || queued == VK_SUBOPTIMAL_KHR;
             if (!ok) platform::CancelFlip(pres_seq, swap_idx);
             timeline::Set(frame_seq, timeline::PresentOk, ok);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
             if (wsi_frames_presented_ == 0) {
                 if (caller_mask) scePthreadSetaffinity(pthread_self(), caller_mask);
                 scePthreadSetprio(pthread_self(), 384);

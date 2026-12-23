@@ -10,7 +10,7 @@
 #include "platform/ps5/log.h"
 
 #include <ps5platform/kernel.h>
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 extern "C" int scePthreadSetprio(pthread_t thread, int prio);
 extern "C" int scePthreadSetaffinity(pthread_t thread, uint64_t mask);
 #endif
@@ -3726,7 +3726,7 @@ bool A64Jit::SaveTranslationPlan() const {
 }
 
 void A64Jit::WarmStaticRegions() {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     (void)scePthreadSetaffinity(pthread_self(), sched::kBgAcoCpuMasks[0]);
     (void)scePthreadSetprio(pthread_self(), sched::kPrioBgAco + 5);
 #endif
@@ -4294,7 +4294,7 @@ HaltReason A64Jit::RunUntilHalt(CpuState& state) {
 size_t A64Jit::ReclaimColdCacheNow(int restore_prio) {
     if (!initialized_ || preempt_mask_rw_ == nullptr || trampoline_end_offset_ == 0u) return 0u;
     pthread_mutex_lock(&reclaim_mtx_);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     // Temporarily lift caller priority above guest cores (600) while staying below GPU (384)
     // so runnable guest threads cannot starve the clear and decommit.
     scePthreadSetprio(pthread_self(), 595);
@@ -4354,7 +4354,7 @@ size_t A64Jit::ReclaimColdCacheNow(int restore_prio) {
     g_zero_preempt.fetch_and(~kPreemptBitReclaim, std::memory_order_seq_cst);
     preempt_mask_rw_->fetch_and(~kPreemptBitReclaim, std::memory_order_seq_cst);
     reclaim_requested_.store(false, std::memory_order_seq_cst);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     scePthreadSetprio(pthread_self(), restore_prio);
 #endif
     if (freed > 0u) {

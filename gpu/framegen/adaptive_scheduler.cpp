@@ -129,6 +129,31 @@ AdaptiveFrameGenScheduler::SchedulePlan AdaptiveFrameGenScheduler::OnRealFrame(
             ? cfg_.max_generated_per_pair
             : std::min(cfg_.max_generated_per_pair, max_gen_override);
 
+    // A steady source at 1/2, 1/3 or 1/4 of the target needs the same slots for every pair. The phase
+    // accumulator below would turn frame time jitter into pairs with one slot too many or few. Frames are
+    // timed when recorded, but shown on an even vblank cadence, so judge the smoothed interval alone.
+    if (cfg_.lock_integer_ratio) {
+        const double ratio = ema_source_dt_ns_ / static_cast<double>(period_ns);
+        const uint32_t n = static_cast<uint32_t>(std::lround(ratio));
+        if (n >= 2u && n <= kMaxPlanSlots && n - 1u <= eff_max_gen && std::abs(ratio - n) < 0.3) {
+            for (uint32_t i = 0u; i < n; ++i) {
+                const bool last = (i + 1u == n);
+                plan.slots[i] = PresentSlot{last ? 1.0f : static_cast<float>(i + 1u) / static_cast<float>(n),
+                                            last ? SlotKind::PassthroughCurr : SlotKind::Generated,
+                                            now_ns + static_cast<uint64_t>(i) * period_ns};
+            }
+            plan.slot_count = n;
+            plan.generated_count = n - 1u;
+            plan.passthrough_only = false;
+            prev_real_ns_ = now_ns;
+            next_output_ns_ = now_ns + period_ns;
+            total_generated_frames_ += n - 1u;
+            total_output_frames_ += n;
+            ema_slots_per_real_ = ema_slots_per_real_ * 0.85 + static_cast<double>(n) * 0.15;
+            return plan;
+        }
+    }
+
     // If source frame rate already meets or exceeds effective target FPS (within 2% tolerance),
     // or GPU headroom budget temporarily allows 0 generated frames, bypass synthesis cleanly.
     if (eff_max_gen == 0u || dt_ns <= period_ns + period_ns / 50ull) {

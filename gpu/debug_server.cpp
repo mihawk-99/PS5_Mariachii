@@ -23,9 +23,11 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 
+#include <cstdlib>
+#include <cstring>
 #include <unistd.h>
 
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 extern "C" int scePthreadSetprio(pthread_t thread, int prio);
 extern "C" int scePthreadSetaffinity(pthread_t thread, uint64_t mask);
 #endif
@@ -35,6 +37,13 @@ namespace mariachii::gpu {
 bool DebugServer::Start(uint16_t port) {
     if (started_) return true;
     port_ = port;
+    in_addr_t interface = INADDR_ANY;
+#ifdef MARIACHII_LINUX_TITLE
+    // The server has no password. MARIACHII_DEBUG=1 opens it to this computer, =lan to the network.
+    const char* debug = std::getenv("MARIACHII_DEBUG");
+    if (!debug || !*debug || std::strcmp(debug, "0") == 0) return false;
+    if (std::strcmp(debug, "lan") != 0) interface = INADDR_LOOPBACK;
+#endif
     listen_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
     if (listen_fd_ < 0) {
         platform::Log("dbg_srv: socket() failed errno=%d", errno);
@@ -45,7 +54,7 @@ bool DebugServer::Start(uint16_t port) {
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_addr.s_addr = htonl(interface);
     addr.sin_port = htons(port_);
     if (::bind(listen_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
         platform::Log("dbg_srv: bind(:%u) failed errno=%d", static_cast<unsigned>(port_), errno);
@@ -90,7 +99,7 @@ void DebugServer::Stop() {
 }
 
 void* DebugServer::ThreadEntry(void* arg) {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     scePthreadSetaffinity(pthread_self(), mariachii::sched::kBackgroundCpuMask);
     scePthreadSetprio(pthread_self(), mariachii::sched::kPrioDebugServer);
 #endif

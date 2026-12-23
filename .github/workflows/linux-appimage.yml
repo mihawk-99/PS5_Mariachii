@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: Copyright 2026 Mariachii contributors
+# SPDX-License-Identifier: GPL-3.0-only
+name: Linux AppImage
+
+# Builds on demand, for pull requests that touch the Linux title, and for tags such as linux-01.000.004.
+# A tag also prepares a draft prerelease. Nothing is public until somebody publishes the draft.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["host/linux/**", "host/CMakeLists.txt", "tools/appimage/**", ".github/workflows/linux-appimage.yml"]
+  push:
+    tags: ["linux-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-appimage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    timeout-minutes: 60
+    steps:
+      - name: Install Git
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          if [ "$REF_TYPE" = tag ]; then
+            MARIACHII_VERSION="${REF_NAME#linux-}"
+          else
+            MARIACHII_VERSION="$(sed -n 's/.*"contentVersion": "\([0-9.]*\)".*/\1/p' platform/ps5/sce_sys/param.json)-$(git rev-parse --short=7 HEAD)"
+          fi
+          export MARIACHII_VERSION SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          bash tools/appimage/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mariachii-linux
+          path: dist/linux/
+          if-no-files-found: error
+          compression-level: 0
+
+  # A newer distribution than the build, so this also proves the AppImage is portable.
+  smoke:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mariachii-linux
+          path: dist/linux
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb mesa-vulkan-drivers libvulkan1 imagemagick
+      - name: Start the AppImage
+        run: |
+          (cd dist/linux && sha256sum --check SHA256SUMS)
+          chmod +x dist/linux/*.AppImage
+          tools/appimage/smoke.sh dist/linux/*.AppImage smoke.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: smoke-screenshot
+          path: smoke.png
+          if-no-files-found: ignore
+
+  draft-release:
+    if: github.ref_type == 'tag'
+    needs: smoke
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mariachii-linux
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --verify-tag \
+            --title "Mariachii for Linux ${TAG#linux-}" \
+            --notes "See docs/linux-appimage.md for requirements. The matching source archive is attached; keep it with the AppImage."

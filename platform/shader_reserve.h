@@ -92,7 +92,7 @@ private:
     Run runs_[kCount]{};
 };
 
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 extern ShaderReserve shader_dm_reserve;
 #endif
 

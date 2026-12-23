@@ -346,6 +346,7 @@ int32_t sceKernelGetCurrentCpu(void) {
     return sched_getcpu();
 }
 
+#ifndef MARIACHII_LINUX_TITLE // host/linux/platform.cpp
 int32_t scePthreadGetaffinity(pthread_t /*thread*/, uint64_t* mask) {
     if (mask) *mask = 0xFFFFull;
     return 0;
@@ -358,6 +359,7 @@ int32_t scePthreadSetaffinity(pthread_t /*thread*/, uint64_t /*mask*/) {
 int32_t scePthreadSetprio(pthread_t /*thread*/, int /*prio*/) {
     return 0;
 }
+#endif
 
 int32_t sceKernelUsleep(uint32_t microseconds) {
     return usleep(microseconds);

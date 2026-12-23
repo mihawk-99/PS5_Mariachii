@@ -585,7 +585,7 @@ bool NupArchive::Open(const char* path, const char* spill_dir) {
     Close();
     if (!path || path[0] == '\0') return false;
 
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
     spill_dir_ = (spill_dir && spill_dir[0]) ? spill_dir : "/tmp/mariachii_nup_cache";
 #else
     spill_dir_ = (spill_dir && spill_dir[0]) ? spill_dir : "/data/mariachii/nup_cache";

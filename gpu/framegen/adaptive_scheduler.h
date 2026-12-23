@@ -28,6 +28,7 @@ public:
         uint32_t max_generated_per_pair = kDefaultMaxGenerated;
         float edge_snap_eps = kDefaultEdgeSnapEps;
         uint64_t discontinuity_ns = kDefaultDiscontinuityNs;
+        bool lock_integer_ratio = false; // same slots for every pair of a steady 1/2, 1/3 or 1/4 rate source
     };
 
     enum class SlotKind : uint8_t {

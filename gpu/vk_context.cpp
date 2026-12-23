@@ -5,8 +5,10 @@
 #include "platform/ps5/flip_observer.h"
 #include "platform/ps5/log.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <vector>
 
 #ifdef MARIACHII_HOST_BUILD
@@ -115,6 +117,35 @@ void VkContext::FreeMemory(VkDevice dev, VkDeviceMemory memory, const VkAllocati
 }
 #endif
 
+#ifdef MARIACHII_LINUX_TITLE
+namespace {
+// Counts every image handed to the display, generated or real, and logs the spacing once a second.
+PFN_vkQueuePresentKHR g_driver_present = nullptr;
+
+VKAPI_ATTR VkResult VKAPI_CALL MeteredPresent(VkQueue queue, const VkPresentInfoKHR* info) {
+    static std::mutex lock;
+    static std::vector<double> gaps;
+    static uint64_t last = 0, begin = 0;
+    const VkResult result = g_driver_present(queue, info);
+    if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) return result;
+    const uint64_t now = platform::NowNs();
+    std::lock_guard guard(lock);
+    if (last) gaps.push_back(static_cast<double>(now - last) / 1e6);
+    else begin = now;
+    last = now;
+    if (now - begin >= 1'000'000'000ull && !gaps.empty()) {
+        std::sort(gaps.begin(), gaps.end());
+        platform::Log("present_meter: fps=%.1f p50=%.2f p99=%.2f max=%.2f ms",
+                      static_cast<double>(gaps.size()) * 1e9 / static_cast<double>(now - begin),
+                      gaps[gaps.size() / 2], gaps[(gaps.size() - 1) * 99 / 100], gaps.back());
+        gaps.clear();
+        begin = now;
+    }
+    return result;
+}
+} // namespace
+#endif
+
 bool VkContext::Init(bool enable_wsi_swapchain) {
     auto load_inst = [](VkInstance inst, const char* name) {
 #ifdef MARIACHII_HOST_BUILD
@@ -143,7 +174,11 @@ bool VkContext::Init(bool enable_wsi_swapchain) {
 #endif
     if (enable_wsi_swapchain) {
         inst_exts.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+#ifdef MARIACHII_HOST_BUILD
+        inst_exts.push_back(g_host_surface ? g_host_surface->instance_extension : VK_KHR_DISPLAY_EXTENSION_NAME);
+#else
         inst_exts.push_back(VK_KHR_DISPLAY_EXTENSION_NAME);
+#endif
     }
     auto pfnEnumInstExts = reinterpret_cast<PFN_vkEnumerateInstanceExtensionProperties>(
         load_inst(VK_NULL_HANDLE, "vkEnumerateInstanceExtensionProperties"));
@@ -705,6 +740,10 @@ bool VkContext::Init(bool enable_wsi_swapchain) {
     LOAD_DEV(GetSwapchainImagesKHR);
     LOAD_DEV(AcquireNextImageKHR);
     LOAD_DEV(QueuePresentKHR);
+#ifdef MARIACHII_LINUX_TITLE
+    g_driver_present = QueuePresentKHR;
+    QueuePresentKHR = MeteredPresent;
+#endif
     if (enable_swap_maint1) {
         LOAD_DEV(ReleaseSwapchainImagesEXT);
     }
@@ -921,12 +960,24 @@ bool VkContext::Init(bool enable_wsi_swapchain) {
 
         uint32_t dcount = 1;
         VkDisplayPropertiesKHR disp{};
-        if (pfnDispProps && pfnModes && pfnCreateSurf &&
-            pfnDispProps(physical_device, &dcount, &disp) >= 0 && dcount > 0) {
+        bool windowed = false;
+#ifdef MARIACHII_HOST_BUILD
+        windowed = (g_host_surface != nullptr);
+#endif
+        if (windowed || (pfnDispProps && pfnModes && pfnCreateSurf &&
+                         pfnDispProps(physical_device, &dcount, &disp) >= 0 && dcount > 0)) {
             uint32_t mcount = 0;
-            pfnModes(physical_device, disp.display, &mcount, nullptr);
+            if (!windowed) pfnModes(physical_device, disp.display, &mcount, nullptr);
             std::vector<VkDisplayModePropertiesKHR> mlist(mcount);
-            pfnModes(physical_device, disp.display, &mcount, mlist.data());
+            if (!windowed) pfnModes(physical_device, disp.display, &mcount, mlist.data());
+#ifdef MARIACHII_HOST_BUILD
+            if (windowed) {
+                VkDisplayModePropertiesKHR mode{};
+                mode.parameters.visibleRegion = g_host_surface->extent;
+                mode.parameters.refreshRate = g_host_surface->refresh_mhz;
+                mlist.push_back(mode);
+            }
+#endif
             // Largest mode up to 1080p; break equal-size ties by highest refresh rate up to 60 Hz
             // so CEA-861 EDIDs listing 1080p24/30 before 1080p60 don't lock the swapchain to 24/30 FPS.
             const VkDisplayModePropertiesKHR* chosen = mlist.empty() ? nullptr : &mlist.front();
@@ -984,7 +1035,14 @@ bool VkContext::Init(bool enable_wsi_swapchain) {
                 dsci.globalAlpha = 1.0f;
                 dsci.alphaMode = VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR;
                 dsci.imageExtent = chosen->parameters.visibleRegion;
-                if (pfnCreateSurf(instance, &dsci, nullptr, &surface) == VK_SUCCESS) {
+#ifdef MARIACHII_HOST_BUILD
+                const VkResult surface_result =
+                    windowed ? g_host_surface->create(instance, vkGetInstanceProcAddr, &surface)
+                             : pfnCreateSurf(instance, &dsci, nullptr, &surface);
+#else
+                const VkResult surface_result = pfnCreateSurf(instance, &dsci, nullptr, &surface);
+#endif
+                if (surface_result == VK_SUCCESS) {
                     VkSurfaceCapabilitiesKHR caps{};
                     if (pfnSurfCaps) pfnSurfCaps(physical_device, surface, &caps);
                     uint32_t fcount = 0;

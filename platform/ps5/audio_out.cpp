@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <cstring>
 
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 extern "C" {
 int sceAudioOutInit(void);
 int sceAudioOutOpen(int user_id, int type, int index, uint32_t length, uint32_t frequency, uint32_t format);
@@ -38,7 +38,7 @@ bool Ps5AudioOut::Init(ConsumedCallback on_consumed, void* user) {
     underrun_grains_.store(0, std::memory_order_relaxed);
     stop_.store(false, std::memory_order_release);
 
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     // sceAudioOutInit() is process-global on PS5 and returns SCE_AUDIO_OUT_ERROR_ALREADY_INIT
     // (0x80260009) on subsequent calls (e.g. launching a title after Home UI MenuAudio ran).
     // Initialize once per process and treat ALREADY_INIT as success.
@@ -89,7 +89,7 @@ void Ps5AudioOut::Shutdown() {
         return;
     }
     stop_.store(true, std::memory_order_release);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     if (thread_started_) {
         pthread_join(thread_, nullptr);
         thread_started_ = false;
@@ -228,7 +228,7 @@ void* Ps5AudioOut::ThreadEntry(void* arg) {
 }
 
 void Ps5AudioOut::ThreadLoop() {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     uint64_t audio_mask = sched::SanitizeAffinityMask(HOT_PARAM(aff_audio_mask), sched::kAudioCpuMask);
     (void)scePthreadSetaffinity(pthread_self(), audio_mask); // Dedicated off CPU 5 and off solo CPU 12
     (void)scePthreadSetprio(pthread_self(), sched::kPrioAudio); // Above guest (600) so audio never starves; below GPU (384)

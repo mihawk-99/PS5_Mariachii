@@ -24,7 +24,7 @@
 #include "ui/assets.h"
 #include "ui/config.h"
 #include <zstd.h>
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 #include "ui/perf_overlay.h"
 #endif
 
@@ -1291,7 +1291,7 @@ void IpcHle::UpdateHidSharedMemory(uint64_t guest_va) {
     const PadSample& pad = pad_samples[0];
     const uint32_t b = pad.buttons;
 
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     // Live in-game Performance Overlay mode cycle hotkey (debounced rising edge)
     if (perf_overlay_ != nullptr && overlay_hotkey_ < 2u) {
         const bool hk_down = (overlay_hotkey_ == 0u)
@@ -4245,7 +4245,7 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
                             if (!vsync_stop_.load(std::memory_order_acquire) && now_p < deadline) {
                                 const uint64_t rem_ns = deadline - now_p;
                                 if (rem_ns > 150'000ull) {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
                                     sceKernelUsleep(static_cast<uint32_t>((rem_ns - 100'000ull) / 1000ull));
 #else
                                     ::usleep(static_cast<useconds_t>((rem_ns - 100'000ull) / 1000ull));
@@ -7264,7 +7264,7 @@ uint64_t IpcHle::SendSyncRequest(uint32_t session_handle, uint64_t tls_guest_va)
                     }
                 }
                 auto reply = keyboard_.Command(st.keyboard, cmd_id, input, platform::NowNs());
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
                 if (recorder_ && perf_overlay_ && keyboard_.Visible() && !gpu_thread_started_)
                     EnsureGpuThreadStarted();
 #endif
@@ -13025,7 +13025,7 @@ void IpcHle::TickVsync() {
                 on_exit_requested_(on_exit_ctx_);
             }
         }
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         if (elapsed >= 1'500'000'000ull) {
             platform::Log("hid: quit watchdog: session still alive after 1.5s; forcing clean exit");
             _exit(0);
@@ -13131,7 +13131,7 @@ void IpcHle::TickVsync() {
         const uint32_t btns = PollDualSenseButtons();
         CheckQuitHotkey(btns);
     }
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     // Normal frames already composite the keyboard. Only wake an idle producer
     // if the applet has stopped guest presentation, including one clear on exit.
     if ((keyboard_.Visible() || keyboard_tick_active_) && pthread_mutex_trylock(&gpu_mtx_) == 0) {
@@ -13800,7 +13800,7 @@ void IpcHle::CompletePresent() {
     }
     pthread_mutex_lock(&gpu_mtx_);
     if (!is_flush) ++gpu_present_done_;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     if (!is_flush) {
         keyboard_idle_after_ = platform::NowNs() + 50'000'000ull;
         keyboard_redraw_ = false;

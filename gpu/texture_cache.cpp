@@ -12,7 +12,7 @@
 #include "platform/hot_config.h"
 #include "platform/hot_loader.h"
 #include "platform/ps5/log.h"
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 #include <ps5platform/memory.h>
 #endif
 
@@ -1206,7 +1206,7 @@ bool TextureCache::AllocImageMem(const VkMemoryRequirements& ireq, VkDeviceMemor
     if (cls < kSlabClasses) {
         if (try_take_from_slab()) return true;
         uint64_t dm_largest = 0;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         uint64_t free = 0, largest = 0;
         const bool have_dm = platform::MemoryAccount::QueryImageHeadroom(free, &largest);
         if (have_dm) dm_largest = largest;
@@ -1259,7 +1259,7 @@ bool TextureCache::AllocImageMem(const VkMemoryRequirements& ireq, VkDeviceMemor
         // Allocate a fresh homogeneous slab for this size class (tightened <= 2 MiB / 1x exact-fit
         // below 10 GiB DM Free and capped to largest contiguous Direct Memory extent when fragmented).
         uint64_t slab_dm_free = UINT64_MAX;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         if (have_dm) {
             slab_dm_free = free;
         } else {
@@ -1339,7 +1339,7 @@ bool TextureCache::AllocImageMem(const VkMemoryRequirements& ireq, VkDeviceMemor
     iai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     iai.allocationSize = ireq.size;
     iai.memoryTypeIndex = mt;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     {
         uint64_t cached_free = 0;
         if (platform::MemoryAccount::QueryImageHeadroom(cached_free) &&
@@ -1458,7 +1458,7 @@ void TextureCache::ReapRetired() {
     if (!ctx_ || !ctx_->device) return;
     bool dm_tight = false;
     bool dm_want_headroom = false;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     uint64_t dm_free = 0, dm_largest = 0;
     if (platform::GetCachedDmStats(&dm_free, &dm_largest)) {
         const uint64_t now_ns = platform::NowNs();
@@ -1638,7 +1638,7 @@ void TextureCache::EvictIfNeeded() {
         eff_soft_budget, static_cast<uint64_t>(HOT_PARAM(tex_vram_hard_mib)) << 20);
     const uint64_t eff_cap_budget = std::max<uint64_t>(
         eff_hard_budget, static_cast<uint64_t>(HOT_PARAM(tex_vram_cap_mib)) << 20);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     uint64_t retired_bytes = 0;
     for (const auto& r : retired_) retired_bytes += r.alloc_bytes;
     platform::MemoryAccount::SetPoolBytes(platform::MemPool::TexRetired, retired_bytes);
@@ -2446,7 +2446,7 @@ bool TextureCache::Init(VkContext* ctx, size_t staging_bytes) {
             zero_buf_.Shutdown();
         }
     }
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     {
         VkImageCreateInfo probe_ici{};
         probe_ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -3756,7 +3756,7 @@ const CachedTexture* TextureCache::UploadFromTic(VkCommandBuffer cb, uint64_t gp
     if (!EnsureScratchLinear(streamed ? kBaseScratchBytes : total_dst_bytes)) {
         return cache_fallback("dst_32m");
     }
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     // Fast pre-untile guard: if this frame already exhausted physical Direct Memory (< 192 MiB reserve),
     // no retired texture is GPU-quiescent yet, and no existing slab has a free block large enough for
     // this texture, bail out before unpacking or CPU-deswizzling guest pages.

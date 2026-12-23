@@ -70,7 +70,7 @@ public:
         pool_ = curl_multi_init();
         if (!curl_ || !pool_)
             platform::Log("ui_art: HTTPS init failed easy=%d multi=%d", curl_ != nullptr, pool_ != nullptr);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         for (const char* path : {"/app0/ui/ca-bundle.crt", "/data/homebrew/PPSA99021/ui/ca-bundle.crt"}) {
             if (FILE* file = std::fopen(path, "rb")) {
                 std::fclose(file);
@@ -101,6 +101,8 @@ public:
             if (!stop.load()) platform::Log("ui_art: unable to use console DNS");
             return false;
         }
+#endif
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         if (!certs_ || curl_easy_setopt(curl_, CURLOPT_CAINFO, certs_) != CURLE_OK) {
             platform::Log("ui_art: certificate bundle unavailable");
             return false;
@@ -160,6 +162,9 @@ private:
     bool events_;
     CURL* curl_ = nullptr;
     CURLM* pool_ = nullptr;
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
+    const char* certs_ = nullptr;
+#endif
 #ifndef MARIACHII_HOST_BUILD
     // The title environment's libc resolver cannot look up host names. Use
     // the console's configured DNS, retaining the original TLS name and SNI.
@@ -197,7 +202,6 @@ private:
     }
     std::string host_;
     curl_slist* route_ = nullptr;
-    const char* certs_ = nullptr;
 #endif
 };
 } // namespace

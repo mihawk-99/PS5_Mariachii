@@ -3383,7 +3383,7 @@ int RunVkMultiFrameSelfTest(bool force_sw) {
                 s_wsi = MockWsiState{};
                 s_wsi.orig_end = orig_end;
                 s_wsi.orig_bar = orig_bar;
-                vk.ReleaseSwapchainImagesEXT = use_release_ext ? mock_release : nullptr;
+                vk.ReleaseSwapchainImagesEXT = use_release_ext ? static_cast<PFN_vkReleaseSwapchainImagesEXT>(mock_release) : nullptr;
                 for (uint32_t iter = 0u; iter < 6u; ++iter) {
                     rec.BeginFrameSlot(iter & 1u, iter);
                     fe.BeginFrame(iter);

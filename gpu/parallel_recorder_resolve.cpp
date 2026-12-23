@@ -7811,7 +7811,7 @@ void ParallelRecorder::ResolveComputeDispatches(const uint8_t* fastmem_base,
             } pctx{fastmem_base, translate_span_ts, user, precompiled_cs.data(),
                    static_cast<uint32_t>(precompiled_cs.size()), {0u}};
             uint32_t max_w = kMaxWorkers;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
             uint64_t free_dm = 0, largest = 0;
             if (platform::GetCachedDmStats(&free_dm, &largest)) {
                 if (free_dm < (160ull << 20)) max_w = 1u;
@@ -8450,7 +8450,7 @@ void ParallelRecorder::ResolveComputeDispatches(const uint8_t* fastmem_base,
                 } pctx2{fastmem_base, translate_span_ts, user, precompiled_cs.data(),
                         static_cast<uint32_t>(precompiled_cs.size()), {0u}};
                 uint32_t max_w = kMaxWorkers;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
                 uint64_t free_dm = 0, largest = 0;
                 if (platform::GetCachedDmStats(&free_dm, &largest)) {
                     if (free_dm < (160ull << 20)) max_w = 1u;

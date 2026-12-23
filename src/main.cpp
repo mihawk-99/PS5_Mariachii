@@ -18,6 +18,7 @@
 #include "ui/library.h"
 #include "ui/players.h"
 #include "ui/ui_renderer.h"
+#include "platform/cache_flush.h"
 
 #define VK_NO_PROTOTYPES
 #include <ps5platform/kernel.h>
@@ -47,7 +48,7 @@ namespace {
 inline void FlushCacheLines(const void* ptr, size_t bytes) {
     const auto* p = static_cast<const uint8_t*>(ptr);
     for (size_t off = 0; off < bytes; off += 64) {
-        _mm_clflushopt(const_cast<uint8_t*>(p + off));
+        mariachii::platform::FlushCacheLine(p + off);
     }
     _mm_mfence();
 }
@@ -511,7 +512,16 @@ bool HasExtension(const std::vector<VkExtensionProperties>& exts, const char* na
 
 } // namespace
 
+#ifdef MARIACHII_LINUX_TITLE
+namespace mariachii::host { bool OpenWindow(); }
+#endif
+
 int main() {
+#ifdef MARIACHII_LINUX_TITLE
+    // Before anything reads the pool size: the memory accounting keeps its first reading as the total.
+    const char* dm_mib = std::getenv("MARIACHII_DM_MIB");
+    mariachii_host_set_dm_pool_bytes((dm_mib ? std::strtoull(dm_mib, nullptr, 10) : 10240ull) << 20);
+#endif
     platform::Init("Mariachii");
 
     ::mkdir("/data/mariachii", 0777);
@@ -547,10 +557,18 @@ int main() {
                   has_ms ? static_cast<double>(ms.largest_bytes) / (1024.0 * 1024.0 * 1024.0) : 0.0);
 
     bool all_ok = true;
+#ifdef MARIACHII_LINUX_TITLE
+    if (!host::OpenWindow()) return 1;
+#else
     all_ok &= platform::ClockSelfCheck();
     all_ok &= platform::FastMemSelfCheck();
+#endif
 
     auto vk_ctx = std::make_unique<gpu::VkContext>();
+#ifdef MARIACHII_LINUX_TITLE
+    // Charge GPU memory to the guest pool, so memory pressure works as on the console.
+    vk_ctx->shared_dm = std::getenv("MARIACHII_SPLIT_DM") == nullptr;
+#endif
     auto ui_ren = std::make_unique<ui::UiRenderer>();
     const bool vk_ok = vk_ctx->Init(/*enable_wsi_swapchain=*/true);
     const bool ui_ok = vk_ok && ui_ren->Init(vk_ctx.get());

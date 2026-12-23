@@ -10,6 +10,7 @@ Engineering guides and historical hardware measurements for **PS5_Mariachii**, a
 | [Component origins](component-origins.md) | Source locations, changes and release inventory checks |
 | [Download and storage guide](../DOWNLOADS.md) | Default connections, offline controls and local copies in English and French |
 | [Release guide](releasing.md) | Source selection, matching ZIPs, checksums and relinking |
+| [Linux AppImage](linux-appimage.md) | Build, test and release the Linux version, its requirements and settings |
 | [../AGENTS.md](../AGENTS.md) | **Start here for contributors & agents:** golden rules, "never do" list, build/deploy/capture workflows, debugging flags, and architectural boundaries |
 | [platform-facts.md](platform-facts.md) | Measured PS5 / PS5 Pro hardware, kernel, RADV, and toolchain realities that every subsystem must obey |
 | [architecture.md](architecture.md) | Live system architecture, actual directory layout, measured 60 fps frame budget, thread topology, and Lichii semantic reuse boundary |

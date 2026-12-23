@@ -494,7 +494,7 @@ public:
     const TextureCache::FrameUploadStats GetTexUploadStats() const { return tex_cache_.GetFrameUploadStats(); }
     void SetSteadyRendering(bool steady) { tex_cache_.SetSteadyRendering(steady); }
     void SetPerfOverlay(ui::PerfOverlay* ov) { perf_overlay_ = ov; }
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     void PresentIdleKeyboard(bool entering, uint64_t tick);
 #endif
     void SetFrameGenManager(FrameGenManager* fg) { framegen_ = fg; }
@@ -555,7 +555,7 @@ public:
     // The presented pass renders into a pool target in its own format and is blitted to the output (the WSI
     // image, or the readback image when headless); otherwise it draws straight into the output image.
     // Largest pass target `pass_image` can return; the host tools also want 2560x1440 16-bit float targets.
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
     static constexpr size_t kPassImageBytes = 1ull << 30; // room for every pass target of a frame (pass_image all)
 #else
     static constexpr size_t kPassImageBytes = static_cast<size_t>(kRtWidth) * kRtHeight * 4u;
@@ -3481,7 +3481,7 @@ private:
     std::atomic<bool> stop_workers_{false};
     pthread_mutex_t worker_mtx_ = PTHREAD_MUTEX_INITIALIZER;
     ui::PerfOverlay* perf_overlay_ = nullptr;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     struct PausedSurface {
         int slot = -1;
         VkImage image = VK_NULL_HANDLE;

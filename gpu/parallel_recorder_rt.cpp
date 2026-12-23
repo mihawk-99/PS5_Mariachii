@@ -8,12 +8,13 @@
 #include "gpu/tegra_swizzle.h"
 #include "platform/memory_account.h"
 #include "platform/ps5/log.h"
+#include "platform/cache_flush.h"
 
 #include <algorithm>
 #include <cstring>
 #include <pthread.h>
 #include <unordered_map>
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 #include <immintrin.h>
 #endif
 
@@ -204,9 +205,9 @@ public:
             buffer_.Reset();
         }
         if (vk_.EndCommandBuffer(cb_) != VK_SUCCESS) return false;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         // Release CPU cache lines before handing WB direct memory to RADV.
-        for (size_t i = 0; i < cursor_; i += 64) _mm_clflushopt(buffer_.MappedBase() + i);
+        for (size_t i = 0; i < cursor_; i += 64) mariachii::platform::FlushCacheLine(buffer_.MappedBase() + i);
         _mm_mfence();
 #endif
         VkSubmitInfo submit{};
@@ -238,7 +239,7 @@ private:
         size_t offset, bytes;
     };
     static constexpr size_t kMaxCopies = 128;
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
     // Keep the NRO runner's final framebuffer available for RGB assertions.
     static constexpr size_t kStart = ParallelRecorder::kRtWidth * ParallelRecorder::kRtHeight * 4u;
 #else
@@ -938,7 +939,7 @@ bool ParallelRecorder::AllocRtMemory(uint64_t size, uint64_t align, uint32_t mem
         return total;
     };
 
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     // Pre-reserve 2x 128 MiB = 256 MiB contiguous Direct Memory at boot while DM is unfragmented
     // (matching FreeRtMemory's 2-arena permanent baseline). Overflow arenas [2..9] allocate on
     // demand in pressure-sized chunks up to kSoftRtArenaBytes (576 MiB)

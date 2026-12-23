@@ -14,7 +14,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 #include <ps5platform/kernel.h>
 #include <pthread.h>
 #endif
@@ -106,7 +106,7 @@ void PopulateBindingResolveMeta(CompiledPipeline& cp) {
     }
 }
 
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 constexpr const char* kPsoCachePath = "/data/mariachii/spirv_cache/radv_pso_v4.bin";
 constexpr const char* kPsoCacheTmpPath = "/data/mariachii/spirv_cache/radv_pso_v4.tmp";
 
@@ -121,7 +121,7 @@ void ReleaseReserve(int64_t base, size_t bytes) {
 class ShaderArenaGuard {
 public:
     ShaderArenaGuard() {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         slot_ = platform::shader_dm_reserve.Claim((uintptr_t)pthread_self());
         if (slot_ == platform::ShaderReserve::kNone) {
             int64_t start = -1;
@@ -137,7 +137,7 @@ public:
     ~ShaderArenaGuard() { Finish(); }
     explicit operator bool() const { return ready_; }
     void Finish() {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         platform::shader_dm_reserve.Return(slot_, ReleaseReserve);
         slot_ = platform::ShaderReserve::kNone;
 #endif
@@ -145,7 +145,7 @@ public:
 
 private:
     bool ready_ = true;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     size_t slot_ = platform::ShaderReserve::kNone;
 #endif
 };
@@ -167,7 +167,7 @@ bool PipelineCache::Init(gpu::VkContext* ctx, VkPipelineLayout pipe_layout, VkFo
     has_any_gfx_ssbo_write_.store(false, std::memory_order_relaxed);
     last_saved_cache_bytes_ = 0;
     vk_pipe_cache_ = VK_NULL_HANDLE;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     if (program_id != 0ull) {
         char pbuf[128], tbuf[128];
         std::snprintf(pbuf, sizeof(pbuf), "/data/mariachii/spirv_cache/radv_pso_%016llx_v4.bin",
@@ -191,7 +191,7 @@ bool PipelineCache::Init(gpu::VkContext* ctx, VkPipelineLayout pipe_layout, VkFo
     if (ctx_ != nullptr && ctx_->device != VK_NULL_HANDLE && ctx_->CreatePipelineCache != nullptr) {
         uint8_t* blob_ptr = nullptr;
         size_t blob_sz = 0;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         size_t blob_map_sz = 0;
         bool blob_is_flex = false;
         const uint64_t t0 = platform::NowNs();
@@ -238,7 +238,7 @@ bool PipelineCache::Init(gpu::VkContext* ctx, VkPipelineLayout pipe_layout, VkFo
             pcci.pInitialData = nullptr;
             (void)ctx_->CreatePipelineCache(ctx_->device, &pcci, nullptr, &vk_pipe_cache_);
         }
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         if (blob_ptr) {
             if (blob_is_flex) ::munmap(blob_ptr, blob_map_sz);
             else std::free(blob_ptr);
@@ -266,7 +266,7 @@ bool PipelineCache::Init(gpu::VkContext* ctx, VkPipelineLayout pipe_layout, VkFo
 // Issued once, after all compiler and recording threads have stopped. Even
 // a background rename stalls unrelated /data reads on the console.
 void PipelineCache::SaveDiskCache() {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     if (!ctx_ || !ctx_->device || !vk_pipe_cache_ || !ctx_->GetPipelineCacheData) return;
     size_t sz = 0;
     if (ctx_->GetPipelineCacheData(ctx_->device, vk_pipe_cache_, &sz, nullptr) != VK_SUCCESS ||
@@ -393,7 +393,7 @@ void PipelineCache::Shutdown() {
     entries_.clear();
     pending_aco_.clear();
     has_any_gfx_ssbo_write_.store(false, std::memory_order_relaxed);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     platform::shader_dm_reserve.Shutdown(ReleaseReserve);
 #endif
 }

@@ -10,7 +10,7 @@
 #include "platform/hot_loader.h"
 #include "platform/ps5/log.h"
 
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 #include <ps5platform/kernel.h>
 extern "C" int scePthreadSetaffinity(pthread_t thread, uint64_t mask);
 extern "C" int scePthreadSetprio(pthread_t thread, int prio);
@@ -35,7 +35,7 @@ static inline void WaitSpinOrBackoff(uint32_t& spins, uint32_t spin_limit = 8192
         sched_yield();
         ++spins;
     } else {
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
         usleep(50);
 #else
         sceKernelUsleep(50);
@@ -1148,7 +1148,7 @@ void ParallelRecorder::RecordPassDraws(VkCommandBuffer cb, const PassBatch& pass
 
 void* ParallelRecorder::WorkerEntry(void* arg) {
     auto* w = static_cast<Worker*>(arg);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     // Worker 0 runs inline on the renderer. Only workers 1..3 enter here.
     // Respects HOT_PARAM(aff_workers_mask) (default {9, 7, 3}, strictly off CPU 5 and even guest CPUs).
     const uint64_t mask = sched::WorkerAffinity(w->id, HOT_PARAM(aff_workers_mask));
@@ -3858,7 +3858,7 @@ void ParallelRecorder::RecordSecondaryChunk(Worker& w, uint32_t ci, uint32_t& lo
 
 void ParallelRecorder::WorkerLoop(Worker& w) {
     uint64_t seen_epoch = 0;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     uint64_t applied_aff = sched::WorkerAffinity(w.id, HOT_PARAM(aff_workers_mask));
 #endif
     for (;;) {
@@ -3886,7 +3886,7 @@ void ParallelRecorder::WorkerLoop(Worker& w) {
         if (stop_workers_.load(std::memory_order_acquire)) {
             return;
         }
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         {
             const uint64_t want_aff = sched::WorkerAffinity(w.id, HOT_PARAM(aff_workers_mask));
             if (want_aff != applied_aff) {

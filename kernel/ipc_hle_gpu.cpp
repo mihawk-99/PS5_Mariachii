@@ -18,7 +18,7 @@
 #include "platform/ps5/flip_observer.h"
 #include "platform/ps5/log.h"
 #include "shader/lichii_sass_bridge.h"
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 #include "ui/perf_overlay.h"
 #endif
 
@@ -407,7 +407,7 @@ void IpcHle::GpuThreadLoop() {
         if (gpu_queue_.empty()) {
             cpu_trace::Span wait(cpu_trace::Work::WaitInput);
             while (gpu_queue_.empty() && !gpu_stop_) {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
                 if (keyboard_redraw_ && frame_phase_ == FramePhase::Idle && !preparing_prefix_) {
                     keyboard_redraw_ = false;
                     if (keyboard_.Visible() || keyboard_standalone_) {
@@ -1256,7 +1256,7 @@ void IpcHle::RenderSealedFrame() {
         s_win_gprof[2] += cur_ps_ms;
         s_win_gprof[3] += cur_pc_ms;
         s_win_gprof[4] += cur_spg_ms;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         if ((pres_num % 15u) == 0u || cached_dm_free_mib_ == 0u) {
             uint64_t dm_free_b = 0;
             if (platform::MemoryAccount::QueryImageHeadroom(dm_free_b) ||
@@ -2545,7 +2545,7 @@ void IpcHle::RenderSealedFrame() {
         if (do_capture) {
             capture = std::make_unique<Capture>();
             capture->input.request = capture_request;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
             if (capture_request != 0u) {
                 capture->input.send_chunk = gpu::DebugControlState::SendCaptureChunk;
                 capture->input.chunk_user = dbg_state_;

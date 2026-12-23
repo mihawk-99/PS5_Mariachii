@@ -1881,7 +1881,7 @@ bool ParallelRecorder::GrowGpuWrittenSsbo(uint32_t eidx, uint32_t new_sz, uint32
         if (take >= 4096u) {
             const uint8_t* rp = platform::ReadGuestRangeNoUnpack(
                 fastmem_base + cpu, take, dp, take,
-                (take >= 262144u) ? pfor_ssbo : nullptr, (take >= 262144u) ? this : nullptr);
+                (take >= 262144u) ? static_cast<platform::GuestParallelForFn>(pfor_ssbo) : nullptr, (take >= 262144u) ? this : nullptr);
             if (rp != dp) std::memcpy(dp, rp, take);
         } else {
             std::memcpy(dp, fastmem_base + cpu, take);
@@ -2113,7 +2113,7 @@ uint64_t ParallelRecorder::ResolvePersistentSsbo(const uint8_t* fastmem_base, ui
         if (n >= 4096u) {
             const uint8_t* rp = platform::ReadGuestRangeNoUnpack(
                 fastmem_base + cpu_off, n, dst_p, n,
-                (n >= 262144u) ? pfor_ssbo : nullptr, (n >= 262144u) ? this : nullptr);
+                (n >= 262144u) ? static_cast<platform::GuestParallelForFn>(pfor_ssbo) : nullptr, (n >= 262144u) ? this : nullptr);
             if (rp != dst_p) std::memcpy(dst_p, rp, n);
         } else {
             std::memcpy(dst_p, fastmem_base + cpu_off, n);

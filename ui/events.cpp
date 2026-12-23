@@ -14,7 +14,7 @@
 #include <span>
 #include <utility>
 
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #else
@@ -35,7 +35,7 @@ constexpr char kPublicKey[] =
     "-----END PUBLIC KEY-----\n";
 
 bool Hash(std::span<const uint8_t> data, Digest& digest) {
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
     return EVP_Digest(data.data(), data.size(), digest.data(), nullptr, EVP_sha256(), nullptr) == 1;
 #else
     return mbedtls_sha256(data.data(), data.size(), digest.data(), 0) == 0;
@@ -43,7 +43,7 @@ bool Hash(std::span<const uint8_t> data, Digest& digest) {
 }
 
 bool Verify(std::span<const uint8_t> payload, const Bytes& signature) {
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
     BIO* bio = BIO_new_mem_buf(kPublicKey, -1);
     EVP_PKEY* key = bio ? PEM_read_bio_PUBKEY(bio, nullptr, nullptr, nullptr) : nullptr;
     EVP_MD_CTX* ctx = EVP_MD_CTX_new();

@@ -5,6 +5,7 @@
 
 #include "gpu/framegen/dxbc_to_spirv.h"
 #include "platform/ps5/log.h"
+#include "platform/cache_flush.h"
 
 #include <algorithm>
 #include <cmath>
@@ -440,7 +441,7 @@ bool Lsfg4Engine::InitFromBundle(VkContext* ctx, uint32_t width, uint32_t height
     }
 #ifndef MARIACHII_HOST_BUILD
     for (size_t off = 0; off < static_cast<size_t>(bci.size); off += 64u) {
-        _mm_clflushopt(cb_mapped_ + off);
+        mariachii::platform::FlushCacheLine(cb_mapped_ + off);
     }
     _mm_mfence();
 #endif
@@ -1138,7 +1139,7 @@ void Lsfg4Engine::RecordSynthesize(VkCommandBuffer cmd, float t, VkImageView out
     uint8_t* dst_cb = cb_mapped_ + (r + 1u) * cb_stride_;
     std::memcpy(dst_cb, &cb, sizeof(cb));
 #ifndef MARIACHII_HOST_BUILD
-    _mm_clflushopt(dst_cb);
+    mariachii::platform::FlushCacheLine(dst_cb);
     _mm_mfence();
 #endif
 

@@ -34,7 +34,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <unordered_map>
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 #include "kernel/deadline_sched.h"
 #include "platform/hot_config.h"
 #include "shader/spirv_prewarm.h"
@@ -1579,14 +1579,15 @@ static Switch2SpirvOutput CompileSwitch2StageInternal(const uint8_t* fastmem_bas
             };
             auto get_inst_facts = [&](const Shader::IR::Inst* inst, PredFactSet* out_facts,
                                       uint32_t* out_loop_id) {
+                const PredFactSet no_facts;  // GCC 12 fails on PredFactSet{} as a temporary here
                 const auto bi = inst_block.find(inst);
                 if (bi == inst_block.end()) {
-                    *out_facts = {};
+                    *out_facts = no_facts;
                     *out_loop_id = 0u;
                     return;
                 }
                 const auto fi = block_facts.find(bi->second);
-                *out_facts = (fi != block_facts.end()) ? fi->second : PredFactSet{};
+                *out_facts = (fi != block_facts.end()) ? fi->second : no_facts;
                 const auto li = block_loop_id.find(bi->second);
                 *out_loop_id = (li != block_loop_id.end()) ? li->second : 0u;
             };
@@ -2971,7 +2972,7 @@ private:
     size_t fs_bytes_ = 0;
 };
 
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 constexpr uint32_t kSpirvDiskMagic = 0x53505632u; // "SPV2"
 constexpr uint32_t kSpirvDiskVersion = 5u;
 // Rebuild older graphics entries only if they could contain oversized
@@ -3842,19 +3843,19 @@ void RewriteSpirvDescriptorSet(std::vector<uint32_t>& spv, uint32_t new_set) {
 }
 
 void FlushSpirvDiskCache() {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     SpirvDiskCache::Instance().Flush();
 #endif
 }
 
 void PreloadSpirvDiskCache() {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     SpirvDiskCache::Instance().Preload();
 #endif
 }
 
 void PrewarmSpirvDiskCache(uint64_t program_id) {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     SpirvDiskCache::Instance().StartWarmup(program_id);
 #else
     (void)program_id;
@@ -3929,7 +3930,7 @@ Switch2GraphicsSpirvPair CompileSwitch2GraphicsPairToSpirv(const uint8_t* fastme
         }
     }
 
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     // VS and FS are position-independent (opcode 0x34e is GS-only): omit vs_gpu_va/fs_gpu_va from the
     // canonical key so streamed world-chunk shader duplicates reuse cached SPIR-V across guest VAs.
     auto build_gfx_key = [&](bool include_vas) -> SpirvKey128 {
@@ -4124,7 +4125,7 @@ Switch2GraphicsSpirvPair CompileSwitch2GraphicsPairToSpirv(const uint8_t* fastme
                 g_spirv_telemetry.gfx_sass_compiles.fetch_add(1u, std::memory_order_relaxed);
                 g_spirv_telemetry.gfx_sass_ns.fetch_add(platform::NowNs() - t_sass_gfx0, std::memory_order_relaxed);
             }
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
             SpirvDiskCache::Instance().StoreGfx(dkey, std::move(probe_log), pair);
 #endif
             return pair;
@@ -4180,7 +4181,7 @@ Switch2GraphicsSpirvPair CompileSwitch2GraphicsPairToSpirv(const uint8_t* fastme
             g_spirv_telemetry.gfx_sass_compiles.fetch_add(1u, std::memory_order_relaxed);
             g_spirv_telemetry.gfx_sass_ns.fetch_add(platform::NowNs() - t_sass_gfx0, std::memory_order_relaxed);
         }
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         SpirvDiskCache::Instance().StoreGfx(dkey, std::move(probe_log), pair);
 #endif
         return pair;
@@ -4336,7 +4337,7 @@ Switch2GraphicsSpirvPair CompileSwitch2GraphicsPairToSpirv(const uint8_t* fastme
         pair.ok = true;
         g_spirv_telemetry.gfx_sass_compiles.fetch_add(1u, std::memory_order_relaxed);
         g_spirv_telemetry.gfx_sass_ns.fetch_add(platform::NowNs() - t_sass_gfx0, std::memory_order_relaxed);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         if (!is_maxwell) SpirvDiskCache::Instance().StoreGfx(dkey, std::move(probe_log), pair);
 #endif
         return pair;
@@ -4365,7 +4366,7 @@ Switch2GraphicsSpirvPair CompileSwitch2GraphicsPairToSpirv(const uint8_t* fastme
     pair.ok = true;
     g_spirv_telemetry.gfx_sass_compiles.fetch_add(1u, std::memory_order_relaxed);
     g_spirv_telemetry.gfx_sass_ns.fetch_add(platform::NowNs() - t_sass_gfx0, std::memory_order_relaxed);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     if (!is_maxwell) SpirvDiskCache::Instance().StoreGfx(dkey, std::move(probe_log), pair);
 #endif
     return pair;
@@ -4478,7 +4479,7 @@ Switch2MeshSpirvBundle CompileSwitch2MeshBundleToSpirv(const uint8_t* fastmem_ba
         return out;
     }
 
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     Hash128 kh{};
     kh.MixPod(static_cast<uint32_t>(3u)); // mesh bundle kind
     kh.MixPod(has_task ? 1u : 0u);
@@ -4791,7 +4792,7 @@ Switch2MeshSpirvBundle CompileSwitch2MeshBundleToSpirv(const uint8_t* fastmem_ba
         if (!out.ok) {
             std::snprintf(out.error, sizeof(out.error), "empty mesh emulation spirv");
         } else {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
             SpirvDiskCache::Instance().StoreMesh(dkey, std::move(probe_log), out);
 #endif
         }
@@ -4818,7 +4819,7 @@ Switch2SpirvOutput CompileSwitch2ComputeToSpirv(const uint8_t* fastmem_base,
             return out;
         }
     }
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     // Compute shaders are 100% position-independent (opcode 0x34e is GS-only): key by content so
     // streamed world-chunk duplicates at new guest VAs hit RAM/disk in microseconds instead of recompiling!
     auto build_comp_key = [&](uint64_t va_or_zero) -> SpirvKey128 {
@@ -4873,7 +4874,7 @@ Switch2SpirvOutput CompileSwitch2ComputeToSpirv(const uint8_t* fastmem_base,
         g_spirv_telemetry.cs_sass_compiles.fetch_add(1u, std::memory_order_relaxed);
         g_spirv_telemetry.cs_sass_ns.fetch_add(platform::NowNs() - t_sass_cs0, std::memory_order_relaxed);
         PopulateSsboProbeMetadata(probe_log, out);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         if (!is_maxwell) SpirvDiskCache::Instance().StoreComp(dkey, std::move(probe_log), out);
 #endif
     }

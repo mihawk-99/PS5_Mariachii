@@ -23,6 +23,7 @@
 #include "gpu/framegen/shaders/nn_pool.comp.h"
 #include "gpu/framegen/shaders/nn_prep.comp.h"
 #include "gpu/framegen/shaders/nn_update.comp.h"
+#include "platform/cache_flush.h"
 
 namespace mariachii::gpu {
 namespace {
@@ -404,7 +405,7 @@ bool MihawkGenEngine::Init(VkContext* ctx, uint32_t width, uint32_t height, uint
 #ifndef MARIACHII_HOST_BUILD
     const auto* flush_ptr = static_cast<const uint8_t*>(mapped);
     for (size_t off = 0; off < wbytes; off += 64u) {
-        _mm_clflushopt(const_cast<uint8_t*>(flush_ptr + off));
+        mariachii::platform::FlushCacheLine(flush_ptr + off);
     }
     _mm_mfence();
 #endif

@@ -3624,7 +3624,7 @@ uint16_t GuestMemory::TryReuseSwap(size_t u, const uint8_t* src) {
 }
 
 void GuestMemory::InitSwapFile() {
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
     if (swap_fd_ < 0) {
         swap_fd_ = memfd_create("mariachii_cold_swap", 0);
     }
@@ -3660,7 +3660,7 @@ void GuestMemory::InitSwapFile() {
 }
 
 void GuestMemory::GrowSwapPreallocStep(uint8_t* zero_chunk, size_t chunk_bytes) {
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
     (void)zero_chunk;
     (void)chunk_bytes;
 #else
@@ -3698,7 +3698,7 @@ bool GuestMemory::WriteSwap(uint16_t block, size_t u, const uint8_t* src) {
     const uint64_t start = platform::NowNs();
     if (swap_cache_) swap_cache_->retired[block % SwapCache::kLines].tag = 0;
     if (swap_fd_ < 0) {
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
         swap_fd_ = memfd_create("mariachii_cold_swap", 0);
 #else
         swap_fd_ = open("/data/mariachii/cold_swap.bin", O_RDWR | O_CREAT, 0600);
@@ -3740,7 +3740,7 @@ bool GuestMemory::WriteSwapRun(uint16_t start_block, const size_t* units, size_t
         }
     }
     if (swap_fd_ < 0) {
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
         swap_fd_ = memfd_create("mariachii_cold_swap", 0);
 #else
         swap_fd_ = open("/data/mariachii/cold_swap.bin", O_RDWR | O_CREAT, 0600);

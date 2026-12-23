@@ -63,6 +63,15 @@ target_compile_definitions(lichii_shader_host PUBLIC
     FMT_HEADER_ONLY=0
 )
 
+option(MARIACHII_LINUX_TITLE_ONLY "Configure mariachii-linux without the host tools and tests" OFF)
+if(MARIACHII_LINUX_TITLE_ONLY)
+    pkg_check_modules(MENU_OPUS REQUIRED IMPORTED_TARGET opus)
+    pkg_check_modules(MENU_ART REQUIRED IMPORTED_TARGET libcurl expat minizip zlib freetype2 fribidi)
+    include("${MARIACHII_ROOT}/ui/overlay_version.cmake")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/linux/title.cmake")
+    return()
+endif()
+
 # 2. Shared Mariachii host platform & core helpers
 add_library(mariachii_host_core STATIC
     "${MARIACHII_ROOT}/platform/ps5/log.cpp"
@@ -544,6 +553,7 @@ add_executable(mariachii-menu-test
 target_include_directories(mariachii-menu-test PRIVATE "${LICHII_DIR}/externals/stb" ${LIBPNG_INCLUDE_DIRS})
 target_compile_options(mariachii-menu-test PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(mariachii-menu-test PRIVATE mariachii_host_core PkgConfig::MENU_OPUS PkgConfig::MENU_ART OpenSSL::Crypto vulkan ${LIBPNG_LIBRARIES})
+include("${CMAKE_CURRENT_SOURCE_DIR}/linux/title.cmake")
 add_executable(mariachii-save-test "${MARIACHII_ROOT}/ui/tests/save_store_test.cpp" "${MARIACHII_ROOT}/ui/save_store.cpp")
 target_include_directories(mariachii-save-test PRIVATE "${MARIACHII_ROOT}")
 target_link_libraries(mariachii-save-test PRIVATE PkgConfig::MENU_ART)

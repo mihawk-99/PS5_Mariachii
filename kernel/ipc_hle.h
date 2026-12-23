@@ -898,7 +898,7 @@ private:
     std::atomic<bool> am_focus_msg_sent_{false};
     SoftwareKeyboard keyboard_;
     bool CaptureKeyboardInput(const platform::PadSample& sample, uint32_t player, uint64_t now);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     bool keyboard_tick_active_ = false;
     bool keyboard_redraw_ = false, keyboard_standalone_ = false; // gpu_mtx_
     uint64_t keyboard_idle_after_ = 0;

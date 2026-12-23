@@ -20,7 +20,7 @@
 
 namespace mariachii::platform {
 
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 ShaderReserve shader_dm_reserve{};
 #endif
 

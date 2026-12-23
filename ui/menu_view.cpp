@@ -5,6 +5,7 @@
 #include "ui/creator.h"
 #include "ui/perf_overlay.h"
 #include "ui/theme.h"
+#include "host/linux/paths.h"
 
 #include <algorithm>
 #include <cmath>
@@ -418,7 +419,7 @@ void MenuPainter::Welcome() {
     r.DrawRect(left + 26, y + 266, 20, 11, 4, accent);
     r.DrawRect(left + 26, y + 271, 38, 25, 5, accent);
     r.DrawRect(left + 26, y + 277, 38, 19, 5, H(dark ? 0xbcd9ff : 0x478aff));
-    Text(left + 89, y + 280, "/data/mariachii/roms", 31, accent, true);
+    Text(left + 89, y + 280, host::DisplayPath("/data/mariachii/roms").c_str(), 31, accent, true, Left, 675);
     Text(left, y + 361, words.recommended, 25, ink, true, Left, 778);
     Text(left, y + 399, words.homebrew, 22, muted, false, Left, 778);
     r.DrawRect(left, y + 438, 780, 1, 0, stroke);
@@ -913,8 +914,8 @@ void MenuPainter::SettingsPanel() {
                 fg_hint = words.gen_builtin;
             } else if (c.frame_gen_mode == FrameGenMode::Lsfg4 && m.row_ == 1) {
                 file_note = m.lsfg4_info_.IsReady()
-                    ? std::string(words.dll_verified) + " " + m.lsfg4_info_.resolved_path
-                    : std::string(words.dll_install) + " " + gpu::DefaultLsfg4Directory(c.data_root);
+                    ? std::string(words.dll_verified) + " " + host::DisplayPath(m.lsfg4_info_.resolved_path.c_str())
+                    : std::string(words.dll_install) + " " + host::DisplayPath(gpu::DefaultLsfg4Directory(c.data_root).c_str());
                 fg_hint = file_note.c_str();
             }
             const char* hints[]{
@@ -1186,11 +1187,11 @@ void MenuPainter::FrameGenSetupPanel() {
     Circle(cx + 42.f, y + 170.f, 44.f, status_col.WithAlpha(.20f));
     Icon(ready ? Check : Display, cx + 42.f, y + 170.f, 24.f, status_col);
     Text(cx + 82.f, y + 150.f, m.Lsfg4Label(true), 25.f, ink, true, Left, cw - 104.f);
-    std::string sub = info.resolved_path;
+    std::string sub = host::DisplayPath(info.resolved_path.c_str());
     if ((!c.interface_language || c.interface_language == InterfaceIndex("en-gb")) && !info.detail.empty()) {
         sub = info.detail;
     } else if (info.status == gpu::Lsfg4Status::Missing) {
-        sub = std::string(words.dll_install) + " " + gpu::DefaultLsfg4Directory(c.data_root);
+        sub = std::string(words.dll_install) + " " + host::DisplayPath(gpu::DefaultLsfg4Directory(c.data_root).c_str());
     } else if (ready || info.status == gpu::Lsfg4Status::IncompleteShaders) {
         sub = "LSFG 4  ·  " + std::to_string(info.lsfg4_shader_count) + "/" +
               std::to_string(gpu::Lsfg4Inspection::kExpectedShaderCount);

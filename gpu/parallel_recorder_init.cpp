@@ -22,7 +22,7 @@
 #include <cstring>
 #include <ctime>
 #include <unistd.h>
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
 #include <ps5platform/heap.h>
 extern "C" int scePthreadSetaffinity(pthread_t thread, uint64_t mask);
 extern "C" int scePthreadSetprio(pthread_t thread, int prio);
@@ -584,7 +584,7 @@ bool ParallelRecorder::Init(VkContext* ctx, uint64_t program_id) {
             Shutdown();
             return false;
         }
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         {
             const uint64_t per_worker = sched::WorkerAffinity(i, HOT_PARAM(aff_workers_mask));
             (void)scePthreadSetaffinity(w.thread, per_worker);
@@ -600,7 +600,7 @@ bool ParallelRecorder::Init(VkContext* ctx, uint64_t program_id) {
     async_bg_outstanding_ = 0;
     async_outstanding_atomic_.store(0u, std::memory_order_relaxed);
     async_workers_running_ = false;
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
     if (std::getenv("MARIACHII_TEST_ASYNC")) {
 #endif
     pthread_attr_t async_attr{};
@@ -615,7 +615,7 @@ bool ParallelRecorder::Init(VkContext* ctx, uint64_t program_id) {
         }
     }
     pthread_attr_destroy(&async_attr);
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
     }
 #endif
 
@@ -626,7 +626,7 @@ bool ParallelRecorder::Init(VkContext* ctx, uint64_t program_id) {
     bg_aco_active_ = 0u;
     bg_aco_workers_running_ = false;
     for (uint32_t i = 0; i < kMaxBgAcoThreads; ++i) bg_aco_thread_running_[i] = false;
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
     bg_aco_enabled_ = (std::getenv("MARIACHII_TEST_BG_ACO") != nullptr);
 #else
     bg_aco_enabled_ = true;
@@ -1574,13 +1574,13 @@ void* ParallelRecorder::PresentThreadEntry(void* arg) {
 }
 
 void ParallelRecorder::PresentThreadLoop() {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     uint64_t disp_mask = sched::SanitizeAffinityMask(HOT_PARAM(aff_display_mask), sched::kDisplayCpuMask);
     (void)scePthreadSetaffinity(pthread_self(), disp_mask); // Dedicated VSync/WSI core 5
     (void)scePthreadSetprio(pthread_self(), sched::kPrioPresent); // Realtime prio right beside videoout_flip_thread (350)
 #endif
     for (;;) {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         const uint64_t want_mask = sched::SanitizeAffinityMask(HOT_PARAM(aff_display_mask), sched::kDisplayCpuMask);
         if (want_mask != disp_mask) {
             disp_mask = want_mask;
@@ -1662,7 +1662,7 @@ void* ParallelRecorder::AsyncCompileWorkerEntry(void* arg) {
 }
 
 void ParallelRecorder::AsyncCompileWorkerLoop(uint32_t worker_id) {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     // Keep all Stage A workers strictly off CPU 5 (display) and off even guest CPUs {0,2,4,6,8,10}.
     // Priority dynamically promotes to kPrioUrgentPromoted (385) on sync/blocking compiles,
     // and stays at kPrioStageABg (610) for background compiles so guest cores (600) are never starved.
@@ -1684,7 +1684,7 @@ void ParallelRecorder::AsyncCompileWorkerLoop(uint32_t worker_id) {
             const bool has_sync = !async_jobs_.empty();
             const bool has_bg = !async_bg_jobs_.empty();
             bool can_take = has_sync || has_bg;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
             if (can_take && worker_id > 0u) {
                 uint64_t free_dm = 0, largest = 0;
                 uint32_t max_active = 1u;
@@ -1713,7 +1713,7 @@ void ParallelRecorder::AsyncCompileWorkerLoop(uint32_t worker_id) {
             if (compiled_since_trim >= 4u) {
                 compiled_since_trim = 0;
                 pthread_mutex_unlock(&async_mtx_);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
                 (void)scePthreadSetprio(pthread_self(), 715);
                 ps5_heap_trim();
                 (void)scePthreadSetprio(pthread_self(), cur_prio);
@@ -1737,7 +1737,7 @@ void ParallelRecorder::AsyncCompileWorkerLoop(uint32_t worker_id) {
         ++async_active_compilers_;
         [[maybe_unused]] const bool urgent = from_sync || async_waiting_all_;
         pthread_mutex_unlock(&async_mtx_);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         {
             const int want_prio = sched::g_deadline_budget.EffectiveStageAPrio(urgent);
             if (want_prio != cur_prio) {
@@ -1930,7 +1930,7 @@ size_t ParallelRecorder::DrainCompletedAsyncPipelines(std::vector<AsyncPublished
         bool assist_sync = !async_jobs_.empty();
         bool assist_bg = !assist_sync && (mode == AsyncDrainMode::WaitAll) && !async_bg_jobs_.empty();
         bool assist = assist_sync || assist_bg;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         uint64_t free_dm = 0, largest = 0;
         if (assist) {
             assist = platform::GetCachedDmStats(&free_dm, &largest) &&
@@ -2052,7 +2052,7 @@ void* ParallelRecorder::BgAcoWorkerEntry(void* arg) {
 }
 
 void ParallelRecorder::BgAcoWorkerLoop(uint32_t worker_id) {
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     // Keep background ACO workers strictly off CPU 5 (display) and off even guest CPUs {0,2,4,6,8,10}.
     // Priority stays at kPrioBgAco (620) in steady state and promotes to kPrioUrgentPromoted (385)
     // whenever a frame is blocked waiting on shader compilation.
@@ -2071,7 +2071,7 @@ void ParallelRecorder::BgAcoWorkerLoop(uint32_t worker_id) {
         for (;;) {
             if (bg_aco_stop_) break;
             bool can_take = !bg_aco_jobs_.empty();
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
             if (can_take && worker_id > 0u) {
                 uint64_t free_dm = 0, largest = 0;
                 const uint32_t max_active =
@@ -2100,7 +2100,7 @@ void ParallelRecorder::BgAcoWorkerLoop(uint32_t worker_id) {
             if (compiled_since_trim >= 4u) {
                 compiled_since_trim = 0u;
                 pthread_mutex_unlock(&bg_aco_mtx_);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
                 (void)scePthreadSetprio(pthread_self(), 715);
                 ps5_heap_trim();
                 (void)scePthreadSetprio(pthread_self(), cur_prio);
@@ -2117,11 +2117,11 @@ void ParallelRecorder::BgAcoWorkerLoop(uint32_t worker_id) {
         job = std::move(bg_aco_jobs_.front());
         bg_aco_jobs_.pop_front();
         ++bg_aco_active_;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         const bool required = early_aco_required_;
 #endif
         pthread_mutex_unlock(&bg_aco_mtx_);
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
         {
             const int want_prio = required ? sched::kPrioUrgentPromoted
                                            : sched::g_deadline_budget.EffectiveBgAcoPrio();
@@ -2219,7 +2219,7 @@ void ParallelRecorder::BeginPendingPipelineBuilds() {
 #ifndef MARIACHII_PUBLIC_BUILD
     if (MARIACHII_HOT_HAS_ACTIVE(hot::HotSlot::ShaderPolicy)) return;
 #endif
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     uint64_t free_dm = 0, largest = 0;
     if (!platform::GetCachedDmStats(&free_dm, &largest) ||
         free_dm < (512ull << 20) || largest < (64ull << 20)) return;
@@ -2422,7 +2422,7 @@ void ParallelRecorder::FinalizePendingPipelines(uint32_t frame_draws) {
     // so parallel CCX-1 workers finish smaller shaders concurrently without a tail stall.
     SortAcoJobs(jobs);
     uint32_t max_w = kMaxWorkers;
-#ifndef MARIACHII_HOST_BUILD
+#if !defined(MARIACHII_HOST_BUILD) || defined(MARIACHII_LINUX_TITLE)
     uint64_t free_dm = 0, largest = 0;
     if (platform::GetCachedDmStats(&free_dm, &largest)) {
         if (free_dm < (160ull << 20)) max_w = 1u;

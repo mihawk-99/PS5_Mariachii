@@ -22,6 +22,17 @@ namespace mariachii::gpu {
 // - VK_KHR_dynamic_rendering (zero VkRenderPass / VkFramebuffer churn)
 // - VK_KHR_buffer_device_address (direct GPU VA addressing)
 // - VK_EXT_external_memory_host (zero-copy direct-memory import)
+#ifdef MARIACHII_HOST_BUILD
+// Window supplied by a desktop front end. Without one the context uses VK_KHR_display.
+struct HostSurfaceProvider {
+    const char* instance_extension = nullptr;
+    VkResult (*create)(VkInstance instance, PFN_vkGetInstanceProcAddr load, VkSurfaceKHR* surface) = nullptr;
+    VkExtent2D extent{1920, 1080};
+    uint32_t refresh_mhz = 60000;
+};
+inline const HostSurfaceProvider* g_host_surface = nullptr;
+#endif
+
 struct VkContext {
     VkInstance instance = VK_NULL_HANDLE;
 #if !defined(MARIACHII_PUBLIC_BUILD) && !defined(MARIACHII_HOST_BUILD)

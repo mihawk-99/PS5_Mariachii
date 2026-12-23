@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Mariachii
+Comment=Switch 2 emulator
+Exec=mariachii-linux
+Icon=mariachii
+Categories=Game;Emulator;
+Terminal=false

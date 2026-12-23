@@ -4565,6 +4565,27 @@ void TestAdaptiveFrameGen() {
 
     // 2. Pure Adaptive Frame Generation Scheduler math (timestamps, fractional t in (0,1), NO x2/x3 multipliers).
     {
+        // A jittery 30 FPS source at 60 FPS gets one generated and one real slot for every pair.
+        gpu::AdaptiveFrameGenScheduler sched;
+        gpu::AdaptiveFrameGenScheduler::Config cfg{};
+        cfg.enabled = true;
+        cfg.target_fps = 60u;
+        cfg.display_refresh_mhz = 60000u;
+        cfg.lock_integer_ratio = true;
+        sched.Configure(cfg);
+        uint64_t now = 1'000'000'000ull;
+        for (uint32_t i = 0; i < 90u; ++i) {
+            const auto plan = sched.OnRealFrame(now, 2u);
+            if (i > 20u) { // the smoothed interval has settled
+                CHECK(plan.slot_count == 2u, "steady 30->60 pair %u", i);
+                CHECK(plan.generated_count == 1u, "steady 30->60 pair %u", i);
+                CHECK(plan.slots[0].t == 0.5f, "steady 30->60 pair %u", i);
+                CHECK(plan.slots[1].kind == gpu::AdaptiveFrameGenScheduler::SlotKind::PassthroughCurr, "steady 30->60 pair %u", i);
+            }
+            now += ((i & 1u) ? 17'000'000ull : 49'666'666ull);
+        }
+    }
+    {
         // 2a. 60 FPS source -> 120 FPS target on 120 Hz display: 1 generated (t ~ 0.50) + 1 real per interval.
         gpu::AdaptiveFrameGenScheduler sched;
         gpu::AdaptiveFrameGenScheduler::Config cfg{};

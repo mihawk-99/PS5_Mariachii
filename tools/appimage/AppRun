@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Copyright 2026 Mariachii contributors
+# SPDX-License-Identifier: GPL-3.0-only
+# Entry point of the AppImage. It explains the two common start failures, then runs Mariachii.
+here=$(dirname "$(readlink -f "$0")")
+
+fail() {
+    echo "Mariachii: $1" >&2
+    if command -v zenity > /dev/null 2>&1; then zenity --error --title=Mariachii --text="$1" 2> /dev/null
+    elif command -v kdialog > /dev/null 2>&1; then kdialog --title Mariachii --error "$1" 2> /dev/null
+    elif command -v notify-send > /dev/null 2>&1; then notify-send Mariachii "$1"; fi
+    exit 1
+}
+
+for flag in avx2 bmi2 fma; do
+    grep -qw "$flag" /proc/cpuinfo ||
+        fail "This processor is too old. Mariachii needs an AMD Ryzen, an Intel Core of the 4th generation, or newer."
+done
+missing=$(LC_ALL=C ldd "$here/usr/bin/mariachii-linux" 2>&1 | sed -n 's/^[[:space:]]*\(lib[^ ]*\) => not found.*/\1/p; s/.*version .\(GLIBC[^ ]*\). not found.*/\1/p' | sort -u | tr '\n' ' ')
+[ -z "$missing" ] || fail "This system is missing: $missing. Install the Vulkan loader and X11 libraries, or update the system."
+
+exec "$here/usr/bin/mariachii-linux" "$@"

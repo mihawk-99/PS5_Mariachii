@@ -30,7 +30,7 @@ inline bool ReadBytes(const char* path, std::vector<uint8_t>& bytes, size_t limi
 }
 
 inline bool ReadAsset(const char* name, std::vector<uint8_t>& bytes) {
-#ifdef MARIACHII_HOST_BUILD
+#if defined(MARIACHII_HOST_BUILD) && !defined(MARIACHII_LINUX_TITLE)
     return ReadBytes((std::string("ui/assets/") + name).c_str(), bytes);
 #else
     return ReadBytes((std::string("/app0/ui/") + name).c_str(), bytes) ||
