@@ -357,6 +357,78 @@ inline int RunCpuDirtyTexSelfTest(bool sw_llvmpipe) {
         }
     }
 
+    // The game moves the memory behind two textures while a CPU write to them is still unchecked. The
+    // parallel check must follow the new mapping; the old address may no longer be mapped at all.
+    {
+        constexpr uint64_t kOldCpu = 0x430000ull, kNewCpu = 0x438000ull;
+        constexpr uint32_t kMovW = 64u, kMovH = 32u;
+        constexpr size_t kMovBytes = size_t(kMovW) * kMovH;
+        constexpr uint64_t kMovGpu[2] = {0x10000000ull, 0x10002000ull};
+        struct MapSim {
+            uint64_t cpu = kOldCpu;
+        } map;
+        auto moved_span = [](uint64_t gva, uint64_t* out_contig, uint32_t, void* u) -> uint64_t {
+            const uint64_t off = gva - kMovGpu[0];
+            const bool mapped = gva >= kMovGpu[0] && off < 0x4000ull;
+            if (out_contig) *out_contig = mapped ? 0x4000ull - off : 0ull;
+            return mapped ? static_cast<const MapSim*>(u)->cpu + off : 0ull;
+        };
+        auto moved_span_serial = [](uint64_t gva, uint64_t* out_contig, void* u) -> uint64_t {
+            const uint64_t off = gva - kMovGpu[0];
+            const bool mapped = gva >= kMovGpu[0] && off < 0x4000ull;
+            if (out_contig) *out_contig = mapped ? 0x4000ull - off : 0ull;
+            return mapped ? static_cast<const MapSim*>(u)->cpu + off : 0ull;
+        };
+        auto run_all = [](uint32_t count, void (*body)(uint32_t, uint32_t, uint32_t, void*), void* body_u, void*) {
+            body(0u, count, 0u, body_u);
+        };
+        std::memset(fastmem + kOldCpu, 0x31, 0x4000u);
+        std::memset(fastmem + kNewCpu, 0x72, 0x4000u);
+        for (int i = 0; i < 4; ++i) dsim.AdvanceFrame();
+        frame += 4u;
+        tc.SetFrame(frame);
+        tc.ResetStaging();
+        begin_cb();
+        const gpu::CachedTexture* mov[2]{};
+        uint64_t mov_key[2]{};
+        for (int i = 0; i < 2; ++i) {
+            mov[i] = tc.UploadFromTic(
+                cb, kMovGpu[i], fastmem + kOldCpu + (kMovGpu[i] - kMovGpu[0]), kMovW, kMovH, 0x1Du, false, true, 2u, 0u,
+                0u, nullptr, 1u, 1u, 1u, 0u, 0u, 0u, 0u, 0u, kMovBytes, true);
+        }
+        submit_cb();
+        for (int i = 0; i < 2; ++i) {
+            if (!mov[i] || !mov[i]->has_content_hash) {
+                std::fprintf(stderr, "cpu-dirty-tex FAIL: moved texture %d has no content hash\n", i);
+                ++errs;
+                continue;
+            }
+            mov_key[i] = mov[i]->view_key;
+        }
+        // Frame +2 caches the old translation, then the memory moves under a pending check.
+        dsim.AdvanceFrame();
+        dsim.AdvanceFrame();
+        frame += 2u;
+        tc.SetFrame(frame);
+        tc.MarkCpuDirtyEntries(1ull, moved_span_serial, &map, dirty_cb, &dsim, fastmem, nullptr,
+                               moved_span, run_all, nullptr);
+        for (int i = 0; i < 2; ++i) {
+            if (const auto* e = tc.Find(kMovGpu[i], kMovW, kMovH, mov_key[i])) e->cpu_dirty_pending = 1u;
+        }
+        map.cpu = kNewCpu;
+        dsim.AdvanceFrame();
+        ++frame;
+        tc.SetFrame(frame);
+        tc.MarkCpuDirtyEntries(2ull, moved_span_serial, &map, dirty_cb, &dsim, fastmem, nullptr,
+                               moved_span, run_all, nullptr);
+        for (int i = 0; i < 2; ++i) {
+            if (tc.Find(kMovGpu[i], kMovW, kMovH, mov_key[i]) != nullptr) {
+                std::fprintf(stderr, "cpu-dirty-tex FAIL: texture %d was checked at its old address\n", i);
+                ++errs;
+            }
+        }
+    }
+
     // Compare views sharing a guest address with the corresponding levels
     // of an independent full-chain upload, including odd extents and tails.
     constexpr uint32_t w = 479, h = 261, levels = 7;

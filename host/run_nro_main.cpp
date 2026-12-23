@@ -128,6 +128,7 @@ int RunMultiPadSelfTest();
 int RunKeyboardSelfTest();
 int RunLocalContentSelfTest();
 int RunGameLanguageSelfTest();
+int RunGpuUnmapSelfTest();
 
 int main(int argc, char** argv) {
     if (argc >= 2 && std::strcmp(argv[1], "--core-sched-self-test") == 0) {
@@ -144,6 +145,9 @@ int main(int argc, char** argv) {
     }
     if (argc >= 2 && std::strcmp(argv[1], "--game-language-self-test") == 0) {
         return RunGameLanguageSelfTest();
+    }
+    if (argc >= 2 && std::strcmp(argv[1], "--gpu-unmap-self-test") == 0) {
+        return RunGpuUnmapSelfTest();
     }
     if (argc < 2) {
         std::fprintf(stderr,

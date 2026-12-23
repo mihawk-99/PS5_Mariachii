@@ -11752,7 +11752,8 @@ void IpcHle::OnCpuMemoryUnmap(uint64_t cpu_va, uint64_t size) {
     }
     pthread_mutex_unlock(&ipc_mtx_);
     if (!any_hit) return;
-    // Drain any in-flight GPU frame before fastmem unmaps this CPU VA, then tombstone matching GPU VA ranges.
+    // Let queued frames finish with the memory they were built for, then tombstone every GPU VA
+    // range that still translates into it.
     DrainGpuThread();
     pthread_mutex_lock(&ipc_mtx_);
     const size_t mc = gpu_map_count_.load(std::memory_order_acquire);
@@ -11760,21 +11761,26 @@ void IpcHle::OnCpuMemoryUnmap(uint64_t cpu_va, uint64_t size) {
     for (size_t i = 0; i < mc; ++i) {
         const auto& om = gpu_maps_[i];
         if (om.cpu_va == 0 || om.size == 0) continue;
-        if (om.cpu_va < cpu_end && om.cpu_va + om.size > cpu_va) {
-            const uint64_t ov_clo = (om.cpu_va > cpu_va) ? om.cpu_va : cpu_va;
-            const uint64_t om_cend = om.cpu_va + om.size;
-            const uint64_t ov_chi = (om_cend < cpu_end) ? om_cend : cpu_end;
-            if (ov_chi > ov_clo) {
-                const uint64_t g0 = om.gpu_va + (ov_clo - om.cpu_va);
-                const uint64_t gsz = ov_chi - ov_clo;
-                bool dup = false;
-                for (const auto& t : tombs) {
-                    if (t.first == g0 && t.second == gsz) { dup = true; break; }
-                }
-                if (!dup && tombs.size() < 256u) {
-                    tombs.push_back({g0, gsz});
+        if (om.cpu_va >= cpu_end || om.cpu_va + om.size <= cpu_va) continue;
+        const uint64_t lo = std::max(om.cpu_va, cpu_va);
+        const uint64_t hi = std::min(om.cpu_va + om.size, cpu_end);
+        uint64_t g = om.gpu_va + (lo - om.cpu_va);
+        const uint64_t g_end = g + (hi - lo);
+        // A newer map may own part of this GPU range by now: only tombstone what this entry still backs.
+        while (g < g_end) {
+            const GpuVaMap* cur = FindGpuMapLockFree(g);
+            if (cur == nullptr) break;
+            const GpuVaMap span = MakeGpuTlbEntry(cur, g);
+            const uint64_t next = std::min(span.gpu_va + span.size, g_end);
+            if (next <= g) break;
+            if (cur == &om) {
+                if (!tombs.empty() && tombs.back().first + tombs.back().second == g) {
+                    tombs.back().second += next - g;
+                } else {
+                    tombs.push_back({g, next - g});
                 }
             }
+            g = next;
         }
     }
     for (const auto& t : tombs) {
@@ -11784,6 +11790,9 @@ void IpcHle::OnCpuMemoryUnmap(uint64_t cpu_va, uint64_t size) {
         gpu_tlb_epoch_.fetch_add(1, std::memory_order_release);
     }
     pthread_mutex_unlock(&ipc_mtx_);
+    // Another guest thread may have started a frame between the drain and the tombstones; it can hold
+    // old translations, so wait for it before the caller releases the memory.
+    if (!tombs.empty()) DrainGpuThread();
 }
 
 uint64_t IpcHle::TranslateGpuVaMapped(uint64_t gpu_va) const {

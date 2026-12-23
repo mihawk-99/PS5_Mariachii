@@ -422,9 +422,12 @@ public:
     void LogServiceCounts() const;
     double LastGpuRecordMs() const { return last_gpu_rec_ms_; }
     double LastGpuBusyMs() const { return last_gpu_busy_ms_; }
+    // Forgets every GPU mapping of the byte range before the caller releases it. No frame that could
+    // still read the range is running when this returns.
     void OnCpuMemoryUnmap(uint64_t cpu_va, uint64_t size);
 
 private:
+    friend struct GpuUnmapTest;
     char save_dir_[256] = "/data/mariachii/save/0100000000010000";
     char sdmc_dir_[256] = "/data/mariachii/sdmc";
     bool headless_fast_present_ = false;

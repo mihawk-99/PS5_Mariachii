@@ -296,6 +296,7 @@ add_executable(mariachii-run-nro
     "${MARIACHII_ROOT}/gpu/framegen/framegen_manager.cpp"
     "${MARIACHII_ROOT}/shader/pipeline_cache.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/core_sched_test.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/gpu_unmap_test.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/multipad_test.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/run_nro_main.cpp"
 )
@@ -502,7 +503,8 @@ target_link_libraries(mariachii-keyboard-test PRIVATE Threads::Threads)
 add_test(NAME mariachii_keyboard_limits COMMAND mariachii-keyboard-test)
 add_test(NAME mariachii_local_content_status COMMAND mariachii-run-nro --local-content-self-test)
 add_test(NAME mariachii_game_language COMMAND mariachii-run-nro --game-language-self-test)
-set_tests_properties(mariachii_multipad_8p mariachii_local_content_status mariachii_game_language PROPERTIES TIMEOUT 15)
+add_test(NAME mariachii_gpu_unmap COMMAND mariachii-run-nro --gpu-unmap-self-test)
+set_tests_properties(mariachii_multipad_8p mariachii_local_content_status mariachii_game_language mariachii_gpu_unmap PROPERTIES TIMEOUT 15)
 
 # Exercise the native menu and controller pipelines without a WSI surface.
 pkg_check_modules(MENU_OPUS REQUIRED IMPORTED_TARGET opus)
