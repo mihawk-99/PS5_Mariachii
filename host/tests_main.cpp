@@ -42,6 +42,7 @@
 #include "gpu/texture_cache.h"
 #include "loader/control_titles.h"
 #include "loader/npdm.h"
+#include "loader/nso_patch.h"
 #include "loader/nup_archive.h"
 #include "loader/zstd_seek.h"
 #include "loader/display_images.h"
@@ -79,6 +80,7 @@
 #include <cstring>
 #include <random>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -2030,6 +2032,27 @@ void TestPhase2ShaderRecompilerPorts() {
         }
     }
     std::printf("  PASS (Phase 2 SM86 lowering + SPIR-V validation OK)\n");
+}
+
+void TestNsoPatch() {
+    std::printf("[TEST] User-supplied .pchtxt module patches...\n");
+    auto apply = [](const char* text, std::vector<uint8_t>& img) {
+        std::istringstream in(text);
+        return loader::ApplyNsoPatch(in, img.data(), img.size());
+    };
+    const std::vector<uint8_t> zero(16, 0u);
+    auto img = zero;
+    CHECK(apply("@nsobid-AB\r\n# title\n@flag offset_shift 0x100\n@enabled\n00000004 14008052 // 60\n@disabled\n0 FF\n@stop\n0 zz\n",
+                img) == 1 && img[4] == 0x14 && img[5] == 0x00 && img[6] == 0x80 && img[7] == 0x52 && img[0] == 0,
+          "pchtxt patch mismatch");
+    img = zero;
+    CHECK(apply("10F AA", img) == 1 && img[15] == 0xAA, "header-relative address mismatch");
+    for (const char* bad : {"100 01\n10F AABB", "100 01\nFF 01", "100 01\n100 1", "100 01\n100", "100 01\n@little-endian"}) {
+        img = zero;
+        CHECK(apply(bad, img) == -1 && img == zero, "bad patch changed the image");
+    }
+    const uint8_t id[0x20] = {0x0A, 0xBC, 0x00, 0x10};
+    CHECK(loader::NsoPatchName(id) == "0ABC0010.pchtxt", "patch name mismatch");
 }
 
 void TestPhase2NupVdecAndNativeOrder() {
@@ -5338,6 +5361,7 @@ int main(int argc, char** argv) {
     TestSpirvBuilderValidation();
     TestNupArchiveAndRomFs();
     TestPhase2ShaderRecompilerPorts();
+    TestNsoPatch();
     TestPhase2NupVdecAndNativeOrder();
     TestConfigQuitHotkey();
     g_failures += static_cast<int>(RunA64JitTests());

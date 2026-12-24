@@ -37,6 +37,7 @@ These paths are under `/data/mariachii/`. Keep your own data private. Only use s
 | `spirv_cache/` and `mesa_cache_v2/` | Translated graphics programs and driver data can persist between launches. |
 | `cold_swap.bin` | Parts of a running program’s memory can be written to disk. The file is reused and can retain data after the app closes. |
 | `sdmc/` | Files written by software that uses the virtual SD card. |
+| `patches/` | Optional patches you add yourself, one `.pchtxt` per program module. The name is the module’s build ID, which the log shows at launch. Delete the file to stop using it. |
 | `config.ini` and `play-diary.txt` | Player names, preferences, collections, playtime and favorite activity. Other players’ files are under `profiles/<number>/`. |
 | `save/` and `backups/` | Saves and recovery copies for each player. Exported saves and Play Diary reports can also remain on USB drives. |
 
@@ -89,6 +90,7 @@ Les chemins suivants se trouvent dans `/data/mariachii/`. Gardez vos données pr
 | `spirv_cache/` et `mesa_cache_v2/` | Programmes graphiques traduits et données du pilote pouvant être conservés entre les sessions. |
 | `cold_swap.bin` | Une partie de la mémoire d’un logiciel en cours d’exécution peut être écrite sur le disque. Le fichier est réutilisé et peut conserver des données après la fermeture de l’application. |
 | `sdmc/` | Fichiers écrits par les logiciels qui utilisent la carte SD virtuelle. |
+| `patches/` | Correctifs facultatifs que vous ajoutez vous-même, un fichier `.pchtxt` par module du logiciel. Son nom est l’identifiant de version (build ID) du module, affiché dans le journal au lancement. Supprimez le fichier pour ne plus l’utiliser. |
 | `config.ini` et `play-diary.txt` | Noms des joueurs, préférences, collections, temps de jeu et historique des favoris. Les fichiers des autres joueurs se trouvent dans `profiles/<numéro>/`. |
 | `save/` et `backups/` | Sauvegardes et copies de récupération de chaque joueur. Les sauvegardes et les bilans du journal de jeu exportés peuvent aussi rester sur la clé USB. |
 

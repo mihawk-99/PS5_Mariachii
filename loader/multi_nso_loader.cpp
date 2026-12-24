@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "loader/multi_nso_loader.h"
+#include "loader/nso_patch.h"
 #include "loader/nup_archive.h"
 #include "platform/ps5/log.h"
 
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 
 namespace mariachii::loader {
 
@@ -156,6 +158,14 @@ LoadedMultiNso MultiNsoLoader::LoadChain(memory::GuestMemory& mem,
             !load_seg("ro", hdr.ro, hdr.ro_compressed_size, (hdr.flags & 2u) != 0) ||
             !load_seg("data", hdr.data, hdr.data_compressed_size, (hdr.flags & 4u) != 0)) {
             return out;
+        }
+
+        const std::string patch_name = NsoPatchName(hdr.build_id);
+        if (std::ifstream patch("/data/mariachii/patches/" + patch_name); patch) {
+            platform::Log("exefs: %s patches=%d (%s)", mod.name.c_str(), ApplyNsoPatch(patch, dst, total_sz),
+                          patch_name.c_str());
+        } else {
+            platform::Log("exefs: %s patch file would be %s", mod.name.c_str(), patch_name.c_str());
         }
 
         out.relocations_applied += ApplyMod0Relocations(mem.FastmemBase(), cur_va, mapped_sz);
