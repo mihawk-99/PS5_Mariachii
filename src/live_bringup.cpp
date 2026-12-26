@@ -302,6 +302,17 @@ bool RunLiveTitleBringUp(memory::GuestMemory& mem, const char* title_name, const
         }
     }
 
+    const auto shutdown_gpu = [&] {
+        if (gpu_ready) {
+            recorder->Shutdown();
+            recorder->SetDebugState(nullptr);
+            recorder->SetPerfOverlay(nullptr);
+            framegen->Shutdown();
+            perf_overlay->SetKeyboard(nullptr);
+        }
+        if (owned_vk_ctx) owned_vk_ctx->Shutdown();
+    };
+
     show_load("Getting ready", 0.72f);
     auto kernel = std::make_unique<kernel::Microkernel>();
     kernel->Init(jit.get(), mem.FastmemBase(), nullptr, gpu_ready ? stage1.get() : nullptr,
@@ -312,8 +323,7 @@ bool RunLiveTitleBringUp(memory::GuestMemory& mem, const char* title_name, const
                       loaded.next_free_unit);
         debug_server->Stop();
         kernel->Shutdown();
-        if (gpu_ready) recorder->Shutdown();
-        if (owned_vk_ctx) owned_vk_ctx->Shutdown();
+        shutdown_gpu();
         jit->Shutdown();
         return false;
     }
@@ -420,8 +430,7 @@ bool RunLiveTitleBringUp(memory::GuestMemory& mem, const char* title_name, const
             platform::Log("save: cannot prepare local player directory");
             debug_server->Stop();
             kernel->Shutdown();
-            if (gpu_ready) recorder->Shutdown();
-            if (owned_vk_ctx) owned_vk_ctx->Shutdown();
+            shutdown_gpu();
             jit->Shutdown();
             return false;
         }
@@ -1012,17 +1021,7 @@ bool RunLiveTitleBringUp(memory::GuestMemory& mem, const char* title_name, const
     }
     jit->StopWarmup();
     kernel->Shutdown();
-    if (gpu_ready) {
-        recorder->SetDebugState(nullptr);
-        recorder->SetPerfOverlay(nullptr);
-        recorder->SetFrameGenManager(nullptr);
-        framegen->Shutdown();
-        recorder->Shutdown();
-        perf_overlay->SetKeyboard(nullptr);
-        if (owned_vk_ctx) {
-            owned_vk_ctx->Shutdown();
-        }
-    }
+    shutdown_gpu();
     if (normal_exit) (void)jit->SaveTranslationPlan();
     jit->Shutdown();
 #ifdef MARIACHII_PGO_GEN

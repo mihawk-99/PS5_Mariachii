@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Mihawk <https://github.com/mihawk-99>
 // SPDX-License-Identifier: GPL-3.0-only
 
+#include "gpu/parallel_recorder.h"
 #include "kernel/microkernel.h"
 #include "platform/hot_config.h"
 #include "platform/ps5/log.h"
@@ -9,10 +10,81 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <thread>
 #include <vector>
 
 using namespace mariachii;
+
+namespace mariachii::gpu {
+struct PresentShutdownTest {
+    static bool Run() {
+        VkContext vk{};
+        vk.has_swapchain = true;
+        vk.swapchain_image_count = 3;
+        vk.QueuePresentKHR = [](VkQueue, const VkPresentInfoKHR*) { return VK_SUCCESS; };
+        unsigned waits = 0;
+        vk.WaitForFences = [](VkDevice, uint32_t, const VkFence* fences, VkBool32, uint64_t) {
+            ++*reinterpret_cast<unsigned*>(*fences);
+            return VK_SUCCESS;
+        };
+        FrameGenManager manager;
+        manager.ctx_ = &vk;
+        manager.followup_fence_ = reinterpret_cast<VkFence>(&waits);
+        std::vector<uint8_t> ram(0x100000);
+        auto rec = std::make_unique<ParallelRecorder>();
+        auto ipc = std::make_unique<kernel::IpcHle>();
+        ipc->Init(ram.data(), nullptr, nullptr, rec.get(), nullptr);
+        rec->ctx_ = &vk;
+        rec->SetFrameGenManager(&manager);
+
+        // Hold one present in the pacing hook until the worker is told to stop.
+        struct Gate {
+            ParallelRecorder& recorder;
+            unsigned paced = 0;
+            unsigned completed = 0;
+            bool ordered = true;
+        } gate{*rec};
+        rec->SetPresentPaceHook([](uint64_t tick, void* user) {
+            auto& g = *static_cast<Gate*>(user);
+            auto& r = g.recorder;
+            pthread_mutex_lock(&r.present_mtx_);
+            g.ordered &= tick == ++g.paced;
+            pthread_cond_broadcast(&r.present_space_cv_);
+            while (!r.present_stop_) pthread_cond_wait(&r.present_work_cv_, &r.present_mtx_);
+            pthread_mutex_unlock(&r.present_mtx_);
+        }, &gate);
+        rec->SetPresentDoneHook([](uint64_t seq, uint64_t, double, void* user) {
+            auto& g = *static_cast<Gate*>(user);
+            g.ordered &= seq == ++g.completed && seq == g.paced;
+            // Only the final present leaves a follow-up submission in flight.
+            if (seq == 2) g.recorder.framegen_->followup_fence_submitted_ = true;
+        }, &gate);
+        for (uint32_t i = 0; i < 2; ++i) {
+            FrameGenManager::FusedSlot0Plan plan{};
+            plan.active = true;
+            plan.swap_idx = i;
+            manager.DevNoteSwapchainAcquire(i, "shutdown test");
+            if (!rec->EnqueueAsyncPresentFused(plan, i + 1, i + 1)) {
+                ipc->Shutdown();
+                return false;
+            }
+        }
+        pthread_mutex_lock(&rec->present_mtx_);
+        while (!gate.paced) pthread_cond_wait(&rec->present_space_cv_, &rec->present_mtx_);
+        pthread_mutex_unlock(&rec->present_mtx_);
+
+        ipc->Shutdown();
+        const bool drained = !rec->present_thread_running_ && !rec->framegen_ &&
+                             !rec->present_pace_fn_ && !rec->present_pace_user_ &&
+                             !rec->present_done_fn_ && !rec->present_done_user_ && waits == 1;
+        ipc->Shutdown();
+        rec->Shutdown();
+        manager.Shutdown();
+        return drained && gate.ordered && gate.completed == 2 && waits == 1;
+    }
+};
+} // namespace mariachii::gpu
 
 namespace {
 
@@ -1611,6 +1683,10 @@ int TestArbitrateLockInvalidOwner() {
 } // namespace
 
 int RunCoreSchedSelfTest() {
+    if (!gpu::PresentShutdownTest::Run()) {
+        std::fprintf(stderr, "FAIL: shutdown did not drain pending presents before detaching callbacks\n");
+        return 1;
+    }
     if (TestMainBatchWake() != 0) return 1;
     if (TestAddressHandoff() != 0) return 1;
     if (TestMutexHandoff() != 0) return 1;
