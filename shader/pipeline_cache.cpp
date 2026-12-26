@@ -161,7 +161,6 @@ bool PipelineCache::Init(gpu::VkContext* ctx, VkPipelineLayout pipe_layout, VkFo
     pipe_layout_ = pipe_layout;
     color_format_ = color_format;
     entries_.clear();
-    entries_.reserve(64);
     has_ptr_list_fill_ = false;
     has_batch_transfer_ = false;
     has_any_gfx_ssbo_write_.store(false, std::memory_order_relaxed);

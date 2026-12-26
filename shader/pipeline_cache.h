@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <pthread.h>
 #include <string>
 #include <unordered_map>
@@ -375,7 +376,8 @@ private:
     size_t last_saved_cache_bytes_ = 0;
     std::string pso_cache_path_;
     std::string pso_cache_tmp_path_;
-    std::vector<CompiledPipeline> entries_;
+    // The resolver holds entry pointers while later dispatches append pipelines.
+    std::deque<CompiledPipeline> entries_;
     std::vector<PendingAcoJob> pending_aco_;
     bool has_ptr_list_fill_ = false;
     bool has_batch_transfer_ = false;
