@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cstdio>
 #include <thread>
+#include <utility>
 
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "check failed at %d: %s\n", __LINE__, #x); return false; } } while (0)
 
@@ -215,6 +216,32 @@ bool PipelineRecovery() {
     return true;
 }
 
+bool ComputePipelineGrowth() {
+    using mariachii::gpu::ComputePipelineIndex;
+    ComputePipelineIndex index;
+    index.Reset();
+    constexpr uint64_t base = 0x10000000;
+    constexpr uint64_t group = 64ull | (1ull << 16) | (1ull << 32);
+    for (uint32_t i = 0; i < 4096; ++i) {
+        ComputePipelineIndex::Entry e{};
+        e.cs_va = base + (i << 8);
+        e.wg_key = group;
+        // The first 96 keys cancel the varying address bits in the hash.
+        e.shared_mem = i < 96 ? i << 4 : 0;
+        e.pipe_id = i;
+        index.Insert(std::move(e));
+    }
+    for (uint32_t i = 0; i < 4096; ++i) {
+        const auto slot = index.Find(base + (i << 8), group, i < 96 ? i << 4 : 0);
+        CHECK(slot >= 0 && index[slot].pipe_id == i);
+    }
+    CHECK(index.Find(base, group + 1, 0) < 0);
+    CHECK(index.Find(base, group, 16) < 0);
+    index.Reset();
+    CHECK(index.Find(base, group, 0) < 0);
+    return true;
+}
+
 bool CaptureSelection() {
     using namespace mariachii::gpu;
     DebugControlState control;
@@ -332,6 +359,6 @@ bool Attachments() {
 } // namespace
 
 int main() {
-    return CommandUploads() && ShaderAllocation() && PipelineRecovery() && CaptureSelection() &&
-                   CubeTargets() && Attachments() ? 0 : 1;
+    return CommandUploads() && ShaderAllocation() && PipelineRecovery() && ComputePipelineGrowth() &&
+                   CaptureSelection() && CubeTargets() && Attachments() ? 0 : 1;
 }
