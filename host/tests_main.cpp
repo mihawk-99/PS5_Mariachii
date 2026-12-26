@@ -3337,6 +3337,48 @@ static void TestPendingRecords() {
     CHECK(log.empty() && log.Append(input, 4, input + 4, 1), "session reset");
 }
 
+static void TestSsaRegisterMerge() {
+    using namespace Shader;
+    using Op = IR::Opcode;
+    using V = IR::Value;
+    ObjectPool<IR::Inst> inst_pool{16};
+    ObjectPool<IR::Block> block_pool{4};
+    IR::Program program{};
+    auto* entry = block_pool.Create(inst_pool);
+    auto* arm = block_pool.Create(inst_pool);
+    auto* join = block_pool.Create(inst_pool);
+    auto* sink = block_pool.Create(inst_pool);
+    entry->AddBranch(arm);
+    arm->AddBranch(join);
+    entry->AddBranch(join);
+    join->AddBranch(sink);
+    for (auto* block : {entry, arm, join, sink}) {
+        block->SetOrder(static_cast<uint32_t>(program.blocks.size()));
+        program.blocks.push_back(block);
+    }
+    program.post_order_blocks = {sink, join, arm, entry};
+
+    // Both paths inherit R0. Only the taken arm changes R1.
+    const V r0{IR::Reg::R0}, r1{IR::Reg::R1};
+    entry->AppendNewInst(Op::IAdd32, {V{1u}, V{2u}});
+    const V initial{&entry->back()};
+    entry->AppendNewInst(Op::SetRegister, {r0, initial});
+    entry->AppendNewInst(Op::SetRegister, {r1, initial});
+    arm->AppendNewInst(Op::SetRegister, {r1, V{4u}});
+    sink->AppendNewInst(Op::GetRegister, {r0});
+    const V left{&sink->back()};
+    sink->AppendNewInst(Op::GetRegister, {r1});
+    sink->AppendNewInst(Op::IAdd32, {left, V{&sink->back()}});
+
+    Optimization::SsaRewritePass(program);
+    const auto& sum = sink->back();
+    CHECK(sum.Arg(0).Resolve() == initial, "a pass-through arm should keep the common definition");
+    const auto value = sum.Arg(1).Resolve();
+    CHECK(value.IsPhi() && value.Inst()->NumArgs() == 2 &&
+          value.Inst()->Arg(0).Resolve() == initial && value.Inst()->Arg(1).Resolve() == V{4u},
+          "different incoming register values must retain their phi");
+}
+
 static void TestMeshBudget() {
     struct Item { uint32_t groups; bool is_indirect, is_task; size_t per_g; };
     const std::vector<Item> plan{{800, true, false, 4096}, {300, true, false, 8192},
@@ -5273,6 +5315,7 @@ int main(int argc, char** argv) {
     TestPendingRecords();
     TestShaderPrewarm();
     TestStorageSpan();
+    TestSsaRegisterMerge();
     TestMeshBudget();
     TestBatch07Invariants();
     TestPackRtBlendAndTexelBufferTic();

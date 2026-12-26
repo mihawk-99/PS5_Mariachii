@@ -2112,10 +2112,24 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
      const auto collect = [&] {
          for (IR::Block* const block : program.post_order_blocks) {
 diff --git a/src/shader_recompiler/ir_opt/ssa_rewrite_pass.cpp b/src/shader_recompiler/ir_opt/ssa_rewrite_pass.cpp
-index 35e7797e19896df84031fa0576c89baf9abcaca9..a1fc4f00e78397e5e521c5d8ea819c1653b000fe 100644
+index 35e7797e19896df84031fa0576c89baf9abcaca9..4b3b322e7e0eef80414a23865d1cc015c7c22a0b 100644
 --- a/src/shader_recompiler/ir_opt/ssa_rewrite_pass.cpp
 +++ b/src/shader_recompiler/ir_opt/ssa_rewrite_pass.cpp
-@@ -319,7 +319,7 @@ private:
+@@ -231,6 +231,13 @@ public:
+             }
+             case Status::PushPhiArgument: {
+                 ReadState& state{stack.back()};
++                // Reading the first predecessor often also defines the second (a branch
++                // with a pass-through arm). A cycle may already have materialized the phi.
++                if (!state.phi && state.num_operands == 0 && state.pred_end - state.pred_it == 2 &&
++                    current_def.Def(state.pred_it[1], variable) == state.result) {
++                    state.pc = Status::SetValue;
++                    break;
++                }
+                 if (state.phi) {
+                     state.phi->AddPhiOperand(*state.pred_it, state.result);
+                 } else {
+@@ -319,7 +326,7 @@ private:
          const size_t num_args{phi.NumArgs()};
          for (size_t arg_index = 0; arg_index < num_args; ++arg_index) {
              const IR::Value& op{phi.Arg(arg_index)};
@@ -2124,7 +2138,7 @@ index 35e7797e19896df84031fa0576c89baf9abcaca9..a1fc4f00e78397e5e521c5d8ea819c16
                  // Unique value or self-reference
                  continue;
              }
-@@ -458,6 +458,51 @@ void SsaRewritePass(IR::Program& program) {
+@@ -458,6 +465,51 @@ void SsaRewritePass(IR::Program& program) {
      for (auto block = program.post_order_blocks.rbegin(); block != end; ++block) {
          VisitBlock(pass, *block);
      }
