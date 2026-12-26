@@ -40,6 +40,7 @@ bool MariachiiConfig::Load(const char* path) {
     if (!fp) return false;
     favorites.clear();
     christmas_gift = false;
+    compile_timeout_guard = false;
     download_events = true;
     downloads_explained = false;
     game_language = 0;
@@ -80,6 +81,8 @@ bool MariachiiConfig::Load(const char* path) {
                                  ? pct : kMinOverlaySize;
         } else if (k == "vsync_locked_60") {
             vsync_locked_60 = (ParseU32(v, 1) != 0);
+        } else if (k == "compile_timeout_guard") {
+            compile_timeout_guard = (v == "1");
         } else if (k == "frame_gen_mode") {
             if (v == "off" || v == "Off" || v == "0") {
                 frame_gen_mode = FrameGenMode::Off;
@@ -223,6 +226,7 @@ bool MariachiiConfig::Save(const char* path) const {
     std::fprintf(fp, "overlay_size_pct=%u\n", overlay_size_pct);
     std::fprintf(fp, "\n[Graphics]\n");
     std::fprintf(fp, "vsync_locked_60=%u\n", vsync_locked_60 ? 1u : 0u);
+    std::fprintf(fp, "compile_timeout_guard=%u\n", compile_timeout_guard ? 1u : 0u);
     std::fprintf(fp, "frame_gen_mode=%u\n", static_cast<unsigned>(frame_gen_mode));
     std::fprintf(fp, "frame_gen_target_fps=%u\n", SanitizeFrameGenTargetFps(frame_gen_target_fps));
     std::fprintf(fp, "tex_cache_mib=%u\n", tex_cache_mib);

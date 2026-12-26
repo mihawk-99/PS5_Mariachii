@@ -1193,6 +1193,44 @@ void TestVexFpSimd(Harness& h) {
 }
 
 uint32_t RunA64JitTests() {
+    {
+        mariachii::cpu::CompileClock clock;
+        Harness timed;
+        if (!timed.Init()) return 1;
+        timed.jit.SetCompileClock(&clock);
+        CpuState st{};
+        constexpr uint32_t cntvct = 0xd53be041u, cntpct = 0xd53be022u, tick = 0xd40003c1u;
+        const auto pc = timed.next_pc;
+        timed.Run({cntvct, cntpct, tick}, st);
+        timed.Expect("running counter", st.x[1] <= st.x[2] && st.x[2] <= st.x[0], true, tick);
+        clock.grace_cycles = 1ull << 40;
+        {
+            mariachii::cpu::CompileClock::Wait wait(&clock);
+            const auto start = timed.jit.CurrentGuestTick();
+            timed.Expect("short wait advances", timed.jit.CurrentGuestTick() > start, true, tick);
+        }
+        timed.Expect("short wait excluded", clock.excluded.load(), 0, tick);
+        clock.grace_cycles = 0;
+        for (int i = 0; i < 2; ++i) {
+            const auto before = timed.jit.CurrentGuestTick();
+            uint64_t capped;
+            {
+                // Zero grace exercises an arbitrarily long wait without sleeping.
+                mariachii::cpu::CompileClock::Wait wait(&clock);
+                capped = timed.jit.CurrentGuestTick();
+                timed.Expect("no rewind", capped >= before, true, tick);
+                timed.jit.InitState(st, 1, pc, kGuestBase + (8u << 20));
+                timed.Expect("counter block", timed.jit.RunUntilHalt(st) == HaltReason::Svc, true, tick);
+                timed.Expect("CNTVCT", st.x[1], capped, cntvct);
+                timed.Expect("CNTPCT", st.x[2], capped, cntpct);
+                timed.Expect("GetSystemTick", st.x[0], capped, tick);
+            }
+            timed.Expect("counter resumed", timed.jit.CurrentGuestTick() > capped, true, tick);
+        }
+        timed.jit.Shutdown();
+        munmap(timed.map, 16u << 20);
+        if (timed.failures) return timed.failures;
+    }
     Harness h;
     if (!h.Init()) {
         std::printf("  a64_jit FAIL: harness init\n");

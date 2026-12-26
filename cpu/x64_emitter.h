@@ -211,6 +211,7 @@ public:
 
     // --- System / Hardware ---
     void Rdtsc();
+    void Lfence() { Emit8(0x0F); Emit8(0xAE); Emit8(0xE8); }
     void Pause();
     void Mfence();
     void Nop();

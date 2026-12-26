@@ -151,12 +151,14 @@ static void worker_entry(void *raw_arg) {
         lse_cas_inc32(&sh->cas32_sum);
     }
 
-    // 2. CNTPCT_EL0 strict monotonicity across cores
+    // 2. Cross-check the inlined system tick against the counter on each core.
     uint64_t prev_tick = read_cntpct_el0();
     uint32_t terr = 0;
     for (uint32_t i = 0; i < ITERS_TIMER; ++i) {
-        uint64_t cur_tick = read_cntpct_el0();
-        if (cur_tick < prev_tick) {
+        register uint64_t system_tick __asm__("x0");
+        __asm__ volatile("svc #0x1e" : "=r"(system_tick) : : "memory", "cc");
+        const uint64_t cur_tick = read_cntpct_el0();
+        if (system_tick < prev_tick || cur_tick < system_tick) {
             ++terr;
         }
         prev_tick = cur_tick;

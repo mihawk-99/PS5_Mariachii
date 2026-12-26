@@ -46,9 +46,13 @@ int main() {
     ok &= Players::Switch(player, 0) && player.offline && !player.download_artwork;
     ok &= Players::SetOffline(player, false) && Players::Open(player) && !player.offline && !player.download_artwork;
     ok &= Players::Switch(player, 1) && !player.offline && player.download_artwork;
+    ok &= !player.compile_timeout_guard;
+    player.compile_timeout_guard = true;
+    ok &= player.Save() && Players::Open(player) && player.compile_timeout_guard;
     for (const char* size : {"79", "98", "135", "105abc", "4294967396"}) {
         std::ofstream(player.ProfileRoot() + "/config.ini") << "overlay_theme=unknown\noverlay_size_pct=" << size << '\n';
         ok &= player.Load() && player.overlay_size_pct == 80 && player.overlay_theme == OverlayTheme::Jardin;
+        ok &= !player.compile_timeout_guard;
     }
     std::filesystem::remove_all(dir);
     if (!ok) std::fprintf(stderr, "Unexpected standalone profile preference\n");

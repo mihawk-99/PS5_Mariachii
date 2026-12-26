@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "platform/ps5/flip_observer.h"
+#include "cpu/a64_jit.h"
 #include "kernel/deadline_sched.h"
 #include "kernel/frame_timeline.h"
 #include "kernel/cpu_trace.h"
@@ -2270,6 +2271,11 @@ void ParallelRecorder::FinalizePendingPipelines(uint32_t frame_draws) {
         for (auto& j : unstarted) pipe_cache_.EnqueuePendingAco(std::move(j));
     }
     const bool zero_omit = required || (HOT_PARAM(pso_zero_omission) != 0u);
+    // Only the renderer's blocking batch counts. Early background work can
+    // run for many frames without holding up guest-visible progress.
+    const bool waiting = pipe_cache_.HasPendingAco() || early_active ||
+                         bg_aco_outstanding_atomic_.load(std::memory_order_acquire);
+    cpu::CompileClock::Wait compile_wait(zero_omit && waiting ? compile_clock_ : nullptr);
     const uint32_t promote_ms = HOT_PARAM(pso_async_promote_ms);
     auto promote_pending_bg = [&]() {
         if (required) {
