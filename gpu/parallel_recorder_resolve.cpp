@@ -7729,32 +7729,14 @@ void ParallelRecorder::ResolveComputeDispatches(const uint8_t* fastmem_base,
         bool consumed = false;
     };
     std::vector<PrecompiledCs> precompiled_cs;
-    if (translate_span_ts != nullptr && computes.size() >= 2u && (sw2_compute_pipe_hash_.empty() || computes.size() < 16u || has_any_batch_transfer_cs_ || capture_reads_ != nullptr || fastmem_base == nullptr)) {
-        if (sw2_compute_pipe_hash_.empty()) {
-            sw2_compute_pipe_hash_.assign(kSw2ComputePipeHashBuckets, -1);
-        }
+    if (translate_span_ts != nullptr && computes.size() >= 2u && (!sw2_compute_pipes_.Initialized() || computes.size() < 16u || has_any_batch_transfer_cs_ || capture_reads_ != nullptr || fastmem_base == nullptr)) {
+        if (!sw2_compute_pipes_.Initialized()) sw2_compute_pipes_.Reset();
         for (const auto& c : computes) {
             if (c.code_va < 0x100000ull || c.grid[0] == 0 || c.grid[1] == 0 || c.grid[2] == 0) continue;
             const uint64_t wg_key = static_cast<uint64_t>(c.block[0]) |
                                     (static_cast<uint64_t>(c.block[1]) << 16) |
                                     (static_cast<uint64_t>(c.block[2]) << 32);
-            uint64_t ch = (c.code_va >> 4) ^ (wg_key * 0x9e3779b97f4a7c15ull) ^ c.shared_mem;
-            ch ^= ch >> 33;
-            ch *= 0xff51afd7ed558ccdull;
-            ch ^= ch >> 33;
-            size_t cslot = static_cast<size_t>(ch) & (kSw2ComputePipeHashBuckets - 1u);
-            bool cached = false;
-            for (size_t pr = 0; pr < 64u; ++pr) {
-                const int32_t ei = sw2_compute_pipe_hash_[cslot];
-                if (ei < 0) break;
-                const auto& e = sw2_compute_pipes_[static_cast<size_t>(ei)];
-                if (e.cs_va == c.code_va && e.wg_key == wg_key && e.shared_mem == c.shared_mem) {
-                    cached = true;
-                    break;
-                }
-                cslot = (cslot + 1u) & (kSw2ComputePipeHashBuckets - 1u);
-            }
-            if (cached) continue;
+            if (sw2_compute_pipes_.Find(c.code_va, wg_key, c.shared_mem) >= 0) continue;
             bool dup = false;
             for (const auto& p : precompiled_cs) {
                 if (p.code_va == c.code_va && p.wg_key == wg_key && p.shared_mem == c.shared_mem) {
@@ -7883,7 +7865,7 @@ void ParallelRecorder::ResolveComputeDispatches(const uint8_t* fastmem_base,
     const uint64_t ubo_cap_cs = ubo_ring_.Capacity();
     const bool par_cs_run = (translate_span_ts != nullptr && fastmem_base != nullptr &&
                              computes.size() >= 16u && !has_any_batch_transfer_cs_ &&
-                             capture_reads_ == nullptr && !sw2_compute_pipe_hash_.empty());
+                             capture_reads_ == nullptr && sw2_compute_pipes_.Initialized());
     uint32_t pn_par_full = 0u, pn_par_part = 0u;
     uint64_t pc_par_ns = 0ull;
     if (par_cs_run) {
@@ -7998,22 +7980,7 @@ void ParallelRecorder::ResolveComputeDispatches(const uint8_t* fastmem_base,
                     const uint64_t wg_key = static_cast<uint64_t>(c.block[0]) |
                                             (static_cast<uint64_t>(c.block[1]) << 16) |
                                             (static_cast<uint64_t>(c.block[2]) << 32);
-                    uint64_t ch = (c.code_va >> 4) ^ (wg_key * 0x9e3779b97f4a7c15ull) ^ c.shared_mem;
-                    ch ^= ch >> 33;
-                    ch *= 0xff51afd7ed558ccdull;
-                    ch ^= ch >> 33;
-                    size_t cslot = static_cast<size_t>(ch) & (kSw2ComputePipeHashBuckets - 1u);
-                    int32_t found_idx = -1;
-                    for (size_t pr = 0u; pr < 64u; ++pr) {
-                        const int32_t ei = self->sw2_compute_pipe_hash_[cslot];
-                        if (ei < 0) break;
-                        const auto& e = self->sw2_compute_pipes_[static_cast<size_t>(ei)];
-                        if (e.cs_va == c.code_va && e.wg_key == wg_key && e.shared_mem == c.shared_mem) {
-                            found_idx = ei;
-                            break;
-                        }
-                        cslot = (cslot + 1u) & (kSw2ComputePipeHashBuckets - 1u);
-                    }
+                    const int32_t found_idx = self->sw2_compute_pipes_.Find(c.code_va, wg_key, c.shared_mem);
                     if (found_idx < 0) {
                         cx->cold_pipe_misses.fetch_add(1u, std::memory_order_relaxed);
                         continue;
@@ -8395,18 +8362,7 @@ void ParallelRecorder::ResolveComputeDispatches(const uint8_t* fastmem_base,
                 const uint64_t wg_key = static_cast<uint64_t>(c.block[0]) |
                                         (static_cast<uint64_t>(c.block[1]) << 16) |
                                         (static_cast<uint64_t>(c.block[2]) << 32);
-                uint64_t ch = (c.code_va >> 4) ^ (wg_key * 0x9e3779b97f4a7c15ull) ^ c.shared_mem;
-                ch ^= ch >> 33; ch *= 0xff51afd7ed558ccdull; ch ^= ch >> 33;
-                size_t cslot = static_cast<size_t>(ch) & (kSw2ComputePipeHashBuckets - 1u);
-                bool cached = false;
-                for (size_t pr = 0u; pr < 64u; ++pr) {
-                    const int32_t ei = sw2_compute_pipe_hash_[cslot];
-                    if (ei < 0) break;
-                    const auto& e = sw2_compute_pipes_[static_cast<size_t>(ei)];
-                    if (e.cs_va == c.code_va && e.wg_key == wg_key && e.shared_mem == c.shared_mem) { cached = true; break; }
-                    cslot = (cslot + 1u) & (kSw2ComputePipeHashBuckets - 1u);
-                }
-                if (cached) continue;
+                if (sw2_compute_pipes_.Find(c.code_va, wg_key, c.shared_mem) >= 0) continue;
                 bool dup = false;
                 for (const auto& p : precompiled_cs) {
                     if (p.code_va == c.code_va && p.wg_key == wg_key && p.shared_mem == c.shared_mem) { dup = true; break; }
@@ -8569,51 +8525,37 @@ void ParallelRecorder::ResolveComputeDispatches(const uint8_t* fastmem_base,
             return false;
         };
 
-        int32_t found_idx = -1;
+        if (!sw2_compute_pipes_.Initialized()) sw2_compute_pipes_.Reset();
+        const int32_t found_idx = sw2_compute_pipes_.Find(c.code_va, wg_key, c.shared_mem);
         bool need_rebuild = false;
-        if (sw2_compute_pipe_hash_.empty()) {
-            sw2_compute_pipe_hash_.assign(kSw2ComputePipeHashBuckets, -1);
-        }
-        uint64_t ch = (c.code_va >> 4) ^ (wg_key * 0x9e3779b97f4a7c15ull) ^ c.shared_mem;
-        ch ^= ch >> 33;
-        ch *= 0xff51afd7ed558ccdull;
-        ch ^= ch >> 33;
-        size_t cslot = static_cast<size_t>(ch) & (kSw2ComputePipeHashBuckets - 1u);
-        for (size_t pr = 0; pr < 64u; ++pr) {
-            const int32_t ei = sw2_compute_pipe_hash_[cslot];
-            if (ei < 0) break;
-            const auto& e = sw2_compute_pipes_[static_cast<size_t>(ei)];
-            if (e.cs_va == c.code_va && e.wg_key == wg_key && e.shared_mem == c.shared_mem) {
-                found_idx = ei;
-                c.pipeline_id = e.pipe_id;
-                for (const auto& us : e.unbound_slots) {
-                    uint64_t ptr = 0;
-                    if (!read_cs_cbuf_u64(us.cbuf_index, us.cbuf_offset, &ptr)) continue;
-                    if (ptr < 0x100000ull || (ptr >> 40) != 0ull) continue;
-                    if (us.indirect_offset == 0xFFFFFFFFu) {
-                        const uint64_t cpu = translate_va(ptr, user);
-                        if (cpu >= 0x100000ull && cpu < 0x4000000000ull) {
-                            need_rebuild = true;
-                            break;
-                        }
-                    } else {
-                        const uint64_t h_cpu = translate_va(ptr + us.indirect_offset, user);
-                        if (h_cpu >= 0x100000ull && h_cpu < 0x4000000000ull) {
-                            uint64_t addr = 0;
-                            std::memcpy(&addr, fastmem_base + h_cpu, 8);
-                            if (addr >= 0x100000ull && (addr >> 40) == 0ull) {
-                                const uint64_t a_cpu = translate_va(addr, user);
-                                if (a_cpu >= 0x100000ull && a_cpu < 0x4000000000ull) {
-                                    need_rebuild = true;
-                                    break;
-                                }
+        if (found_idx >= 0) {
+            const auto& e = sw2_compute_pipes_[static_cast<size_t>(found_idx)];
+            c.pipeline_id = e.pipe_id;
+            for (const auto& us : e.unbound_slots) {
+                uint64_t ptr = 0;
+                if (!read_cs_cbuf_u64(us.cbuf_index, us.cbuf_offset, &ptr)) continue;
+                if (ptr < 0x100000ull || (ptr >> 40) != 0ull) continue;
+                if (us.indirect_offset == 0xFFFFFFFFu) {
+                    const uint64_t cpu = translate_va(ptr, user);
+                    if (cpu >= 0x100000ull && cpu < 0x4000000000ull) {
+                        need_rebuild = true;
+                        break;
+                    }
+                } else {
+                    const uint64_t h_cpu = translate_va(ptr + us.indirect_offset, user);
+                    if (h_cpu >= 0x100000ull && h_cpu < 0x4000000000ull) {
+                        uint64_t addr = 0;
+                        std::memcpy(&addr, fastmem_base + h_cpu, 8);
+                        if (addr >= 0x100000ull && (addr >> 40) == 0ull) {
+                            const uint64_t a_cpu = translate_va(addr, user);
+                            if (a_cpu >= 0x100000ull && a_cpu < 0x4000000000ull) {
+                                need_rebuild = true;
+                                break;
                             }
                         }
                     }
                 }
-                break;
             }
-            cslot = (cslot + 1u) & (kSw2ComputePipeHashBuckets - 1u);
         }
         if (c.tic_pool_va != last_cs_tic_va) {
             last_cs_tic_va = c.tic_pool_va;
@@ -8720,7 +8662,7 @@ void ParallelRecorder::ResolveComputeDispatches(const uint8_t* fastmem_base,
                 }
                 c.pipeline_id = e.pipe_id;
             } else {
-                Sw2ComputePipeEntry ne{};
+                ComputePipelineIndex::Entry ne{};
                 ne.cs_va = c.code_va;
                 ne.wg_key = wg_key;
                 ne.shared_mem = c.shared_mem;
@@ -8729,15 +8671,7 @@ void ParallelRecorder::ResolveComputeDispatches(const uint8_t* fastmem_base,
                     ne.unbound_slots = std::move(unbound_slots);
                     ne.keep_ssbo_keys = std::move(mapped_keys);
                 }
-                const int32_t new_ei = static_cast<int32_t>(sw2_compute_pipes_.size());
-                sw2_compute_pipes_.push_back(std::move(ne));
-                if (sw2_compute_pipes_.size() * 2u < kSw2ComputePipeHashBuckets) {
-                    size_t ins = static_cast<size_t>(ch) & (kSw2ComputePipeHashBuckets - 1u);
-                    while (sw2_compute_pipe_hash_[ins] >= 0) {
-                        ins = (ins + 1u) & (kSw2ComputePipeHashBuckets - 1u);
-                    }
-                    sw2_compute_pipe_hash_[ins] = new_ei;
-                }
+                sw2_compute_pipes_.Insert(std::move(ne));
                 c.pipeline_id = pid;
             }
         }
@@ -11176,16 +11110,12 @@ void ParallelRecorder::ResolveComputeDispatches(const uint8_t* fastmem_base,
                     }
                 }
             }
-            int32_t sw2_idx = -1;
-            for (size_t si = 0; si < sw2_compute_pipes_.size(); ++si) {
-                const auto& se = sw2_compute_pipes_[si];
-                if (se.cs_va == dc.code_va && se.wg_key == wg_key && se.shared_mem == dc.shared_mem) {
-                    sw2_idx = static_cast<int32_t>(si);
-                    if (!se.keep_ssbo_keys.empty()) {
-                        env_ctx.keep_ssbo_keys = se.keep_ssbo_keys.data();
-                        env_ctx.keep_ssbo_count = static_cast<uint32_t>(se.keep_ssbo_keys.size());
-                    }
-                    break;
+            const int32_t sw2_idx = sw2_compute_pipes_.Find(dc.code_va, wg_key, dc.shared_mem);
+            if (sw2_idx >= 0) {
+                const auto& se = sw2_compute_pipes_[static_cast<size_t>(sw2_idx)];
+                if (!se.keep_ssbo_keys.empty()) {
+                    env_ctx.keep_ssbo_keys = se.keep_ssbo_keys.data();
+                    env_ctx.keep_ssbo_count = static_cast<uint32_t>(se.keep_ssbo_keys.size());
                 }
             }
             env_ctx.is_proprietary_driver = (dc.qmd_major < 3u);

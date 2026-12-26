@@ -189,8 +189,7 @@ bool ParallelRecorder::Init(VkContext* ctx, uint64_t program_id) {
     last_resolve_fence_wait_ns_ = 0ull;
     defer_patch_shadow_commit_ = false;
     ssbo_hash_.assign(kSsboCacheBuckets, -1);
-    sw2_compute_pipes_.clear();
-    sw2_compute_pipe_hash_.assign(kSw2ComputePipeHashBuckets, -1);
+    sw2_compute_pipes_.Reset();
     draw_bound_arena_.reserve(262144u); // 4 MiB flat arena up-front (avoids late flex RAM reallocs!)
     draw_bound_off_.reserve(16384u);
     draw_bound_cnt_.reserve(16384u);
@@ -2208,8 +2207,7 @@ uint32_t ParallelRecorder::InvalidateShaderByVa(uint64_t gpu_va) {
     }
     // Reset L1 lookup tables so untouched shaders immediately re-hit pipe_cache_ while invalidated ones recompile.
     sw2_pipes_.Reset();
-    sw2_compute_pipes_.clear();
-    sw2_compute_pipe_hash_.assign(kSw2ComputePipeHashBuckets, -1);
+    sw2_compute_pipes_.Reset();
     return pipe_cache_.InvalidateShaderByVa(gpu_va);
 }
 

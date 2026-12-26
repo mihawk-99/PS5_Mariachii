@@ -2861,17 +2861,7 @@ private:
     pthread_cond_t bg_aco_cv_ = PTHREAD_COND_INITIALIZER;
     std::deque<shader::PipelineCache::PendingAcoJob> bg_aco_jobs_;
     std::vector<BgAcoCompleted> bg_aco_completed_;
-    struct Sw2ComputePipeEntry {
-        uint32_t shared_mem = 0;
-        uint64_t cs_va = 0;
-        uint64_t wg_key = 0;
-        uint32_t pipe_id = 0; // 0 = failed
-        std::vector<shader::UnboundSsboSlot> unbound_slots;
-        std::vector<uint64_t> keep_ssbo_keys;
-    };
-    static constexpr size_t kSw2ComputePipeHashBuckets = 4096;
-    std::vector<Sw2ComputePipeEntry> sw2_compute_pipes_;
-    std::vector<int32_t> sw2_compute_pipe_hash_;
+    ComputePipelineIndex sw2_compute_pipes_;
     bool has_any_batch_transfer_cs_ = false;
     struct CsParSlot {
         uint64_t resolved_lo = 0;
