@@ -30,7 +30,7 @@ extern "C" int scePthreadSetprio(pthread_t thread, int prio);
 
 namespace mariachii::gpu {
 
-bool ParallelRecorder::Init(VkContext* ctx, uint64_t program_id) {
+bool ParallelRecorder::Init(VkContext* ctx, uint64_t program_id, bool compute_prewarm) {
     if (initialized_) {
         return true;
     }
@@ -85,7 +85,7 @@ bool ParallelRecorder::Init(VkContext* ctx, uint64_t program_id) {
         fc.fp64_signed_zero_nan_preserve = (p12.shaderSignedZeroInfNanPreserveFloat64 == VK_TRUE);
         shader::SetHostFloatControls(fc);
     }
-    pipe_cache_.Init(ctx_, pipe_layout_, rt_format_, program_id);
+    pipe_cache_.Init(ctx_, pipe_layout_, rt_format_, program_id, compute_prewarm);
     sw2_pipes_.Reset();
 
     // Preserve the full static and dynamic vertex banks. Back touched ranges on demand

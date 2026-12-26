@@ -89,7 +89,7 @@ public:
     ParallelRecorder() = default;
     ~ParallelRecorder() { Shutdown(); }
 
-    bool Init(VkContext* ctx, uint64_t program_id = 0);
+    bool Init(VkContext* ctx, uint64_t program_id = 0, bool compute_prewarm = false);
 #ifdef MARIACHII_HOST_BUILD
     friend struct MipFeedbackTest;
     size_t replay_staging_bytes = 0;

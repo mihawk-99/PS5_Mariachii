@@ -156,7 +156,7 @@ bool TransientAllocationFailure(VkResult result) {
 } // namespace
 
 bool PipelineCache::Init(gpu::VkContext* ctx, VkPipelineLayout pipe_layout, VkFormat color_format,
-                         uint64_t program_id) {
+                         uint64_t program_id, bool compute_prewarm) {
     ctx_ = ctx;
     pipe_layout_ = pipe_layout;
     color_format_ = color_format;
@@ -259,7 +259,26 @@ bool PipelineCache::Init(gpu::VkContext* ctx, VkPipelineLayout pipe_layout, VkFo
 #endif
     }
     const bool ok = ctx_ != nullptr && pipe_layout_ != VK_NULL_HANDLE;
-    if (ok) PrewarmSpirvDiskCache(program_id);
+    if (ok && program_id && compute_prewarm && vk_pipe_cache_) {
+        const auto start = platform::NowNs();
+        size_t built = 0, failed = 0;
+        PrewarmSpirvDiskCache(program_id, [&](const Switch2SpirvOutput& cs) {
+            CompiledPipeline cp{};
+            if (CreateComputeObjects(0, cs, cp, nullptr, true)) {
+                ++built;
+                // Keep only the driver's cache entry. Guest reflection and
+                // workgroup-dependent keys are produced at dispatch as usual.
+                DestroyCompiledPipeline(cp);
+                return true;
+            }
+            ++failed;
+            return false;
+        });
+        platform::Log("pipe_cache: compute prewarm built=%zu failed=%zu elapsed=%.1f ms",
+                      built, failed, static_cast<double>(platform::NowNs() - start) / 1e6);
+    } else if (ok) {
+        PrewarmSpirvDiskCache(program_id);
+    }
     return ok;
 }
 
@@ -1468,6 +1487,34 @@ bool PipelineCache::BuildSwitch2ComputePipeline(uint64_t cs_gpu_va,
     }
     const uint64_t key = (spv_h * 0x9e3779b97f4a7c15ull) ^ (wg_key * 0xbf58476d1ce4e5b9ull) ^
                          (ssbo_sig * 0x94d049bb133111ebull) ^ 0x43533200ull;
+    CompiledPipeline cp{};
+    if (!CreateComputeObjects(cs_gpu_va, cs_out, cp, out_transient_oom, false)) return false;
+    cp.key = key;
+    cp.is_compute = true;
+    cp.uses_hmma = cs_out.uses_hmma;
+    cp.batch_transfer = cs_out.batch_transfer;
+    cp.vs_spirv_bytes = cs_out.spirv.size() * 4;
+    cp.bindings = cs_out.bindings;
+    cp.handle_programs = cs_out.handle_programs;
+    cp.uses_render_area = cs_out.uses_render_area;
+    cp.uses_rescaling = cs_out.uses_rescaling;
+    ctx_->GetDescriptorSetLayoutSizeEXT(ctx_->device, cp.desc_layout, &cp.desc_set_size);
+    cp.binding_offsets.resize(cs_out.bindings.size(), 0);
+    cp.resolve_binding_indices.reserve(cs_out.bindings.size());
+    for (size_t bi = 0; bi < cs_out.bindings.size(); ++bi) {
+        ctx_->GetDescriptorSetLayoutBindingOffsetEXT(ctx_->device, cp.desc_layout, cs_out.bindings[bi].binding,
+                                                     &cp.binding_offsets[bi]);
+        if (cs_out.bindings[bi].type != 0u && bi < 128u) {
+            cp.resolve_binding_indices.push_back(static_cast<uint8_t>(bi));
+        }
+    }
+    PopulateBindingResolveMeta(cp);
+    *out_cp = std::move(cp);
+    return true;
+}
+
+bool PipelineCache::CreateComputeObjects(uint64_t cs_gpu_va, const Switch2SpirvOutput& cs_out,
+                                         CompiledPipeline& cp, bool* out_transient_oom, bool prewarm) const {
     const uint64_t t0 = platform::NowNs();
 
     std::vector<VkDescriptorSetLayoutBinding> vk_bindings;
@@ -1569,9 +1616,16 @@ bool PipelineCache::BuildSwitch2ComputePipeline(uint64_t cs_gpu_va,
     arena.Finish();
     ctx_->DestroyShaderModule(ctx_->device, cs_mod, nullptr);
     const uint64_t elapsed_ns = platform::NowNs() - t0;
-    compile_ns_.fetch_add(elapsed_ns, std::memory_order_relaxed);
-    GlobalPsoTelemetry().cs_aco_n.fetch_add(1u, std::memory_order_relaxed);
-    GlobalPsoTelemetry().cs_aco_ns.fetch_add(elapsed_ns, std::memory_order_relaxed);
+    if (!prewarm) {
+        compile_ns_.fetch_add(elapsed_ns, std::memory_order_relaxed);
+        GlobalPsoTelemetry().cs_aco_n.fetch_add(1u, std::memory_order_relaxed);
+        GlobalPsoTelemetry().cs_aco_ns.fetch_add(elapsed_ns, std::memory_order_relaxed);
+    }
+    if (elapsed_ns >= 100'000'000ull) {
+        platform::Log("pipe_cache: slow compute phase=%s bytes=%zu elapsed=%.1f ms result=%d",
+                      prewarm ? "startup" : "demand", cs_out.spirv.size() * sizeof(uint32_t),
+                      static_cast<double>(elapsed_ns) / 1e6, vr);
+    }
     const double aco_us = static_cast<double>(elapsed_ns) / 1000.0;
 
     if (vr != VK_SUCCESS || pipe == VK_NULL_HANDLE) {
@@ -1583,33 +1637,11 @@ bool PipelineCache::BuildSwitch2ComputePipeline(uint64_t cs_gpu_va,
         return false;
     }
 
-    CompiledPipeline cp{};
-    cp.key = key;
     cp.pipeline = pipe;
     cp.layout = pl;
     cp.desc_layout = dsl;
     cp.owns_layouts = true;
     cp.radv_aco_us = aco_us;
-    cp.is_compute = true;
-    cp.uses_hmma = cs_out.uses_hmma;
-    cp.batch_transfer = cs_out.batch_transfer;
-    cp.vs_spirv_bytes = cs_out.spirv.size() * 4;
-    cp.bindings = cs_out.bindings;
-    cp.handle_programs = cs_out.handle_programs;
-    cp.uses_render_area = cs_out.uses_render_area;
-    cp.uses_rescaling = cs_out.uses_rescaling;
-    ctx_->GetDescriptorSetLayoutSizeEXT(ctx_->device, dsl, &cp.desc_set_size);
-    cp.binding_offsets.resize(cs_out.bindings.size(), 0);
-    cp.resolve_binding_indices.reserve(cs_out.bindings.size());
-    for (size_t bi = 0; bi < cs_out.bindings.size(); ++bi) {
-        ctx_->GetDescriptorSetLayoutBindingOffsetEXT(ctx_->device, dsl, cs_out.bindings[bi].binding,
-                                                     &cp.binding_offsets[bi]);
-        if (cs_out.bindings[bi].type != 0u && bi < 128u) {
-            cp.resolve_binding_indices.push_back(static_cast<uint8_t>(bi));
-        }
-    }
-    PopulateBindingResolveMeta(cp);
-    *out_cp = std::move(cp);
     return true;
 }
 

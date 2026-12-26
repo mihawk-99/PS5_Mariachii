@@ -96,6 +96,7 @@ struct MariachiiConfig {
     uint32_t tex_cache_mib = 2750;     // 2500 (Base PS5), 2750 (PS5 Pro), 3000 (High)
     uint32_t anisotropy_mode = 0;      // 0=Auto, 1=4x, 2=8x, 3=16x
     bool shader_disk_cache = true;
+    bool compute_prewarm = false;
 
     static constexpr uint32_t kFrameGenTargetPresets[] = {60u, 75u, 90u, 120u, 144u};
     static constexpr uint32_t kFrameGenTargetCount = 5u;

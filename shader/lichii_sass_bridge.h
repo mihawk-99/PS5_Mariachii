@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace mariachii::shader {
@@ -321,7 +322,8 @@ void RewriteSpirvDescriptorSet(std::vector<uint32_t>& spv, uint32_t new_set);
 
 // Preloads the on-disk SPIR-V translation cache at startup (avoids UFS latency on first shader compile).
 void PreloadSpirvDiskCache();
-void PrewarmSpirvDiskCache(uint64_t program_id);
+using ComputePrewarm = std::function<bool(const Switch2SpirvOutput&)>;
+void PrewarmSpirvDiskCache(uint64_t program_id, const ComputePrewarm& compile = {});
 void FlushSpirvDiskCache();
 // Releases per-stage in-RAM SPIR-V caches across scene transitions (disk cache retains entries).
 void ClearStageRamCache();
