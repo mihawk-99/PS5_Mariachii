@@ -1573,8 +1573,9 @@ int RunStage1SelfTest() {
 static bool TestEarlyPipelineBuilds(gpu::ParallelRecorder& rec) {
     auto& cache = rec.TestPipelineCache();
     rec.SetBgAsyncAcoEnabled(true);
-    // Drive both a single worker and a batch larger than the early queue.
-    for (uint32_t n : {1u, 14u}) {
+    // Cross the old 64-entry capacity while the resolver retains the first pipeline.
+    for (uint32_t n : {1u, 65u}) {
+        uintptr_t first_address = 0;
         std::vector<uint32_t> ids;
         for (uint32_t i = 0; i < n; ++i) {
             shader::Switch2GraphicsSpirvPair pair{};
@@ -1599,9 +1600,14 @@ static bool TestEarlyPipelineBuilds(gpu::ParallelRecorder& rec) {
             bool fresh = false;
             auto* cp = cache.PublishCompiledPipeline(std::move(meta), vs, 0u, 0x20000ull, true, &fresh);
             if (!cp || !fresh) return false;
+            if (ids.empty()) first_address = reinterpret_cast<uintptr_t>(cp);
             job.pipeline_id = cp->pipeline_id;
             ids.push_back(job.pipeline_id);
             cache.EnqueuePendingAco(std::move(job));
+        }
+        if (reinterpret_cast<uintptr_t>(rec.FindPipelineById(ids.front())) != first_address) {
+            std::fprintf(stderr, "vk-self-test FAIL: publishing pipelines moved a live cache entry\n");
+            return false;
         }
         rec.BeginPendingPipelineBuilds();
         if (rec.BgAcoPendingCount() != std::min(n, 8u)) return false;
