@@ -56,6 +56,7 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #include "shader_recompiler/environment.h"
+#include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 #include "shader_recompiler/frontend/ir/modifiers.h"
 #include "shader_recompiler/frontend/ir/program.h"
@@ -3353,6 +3354,36 @@ static void TestMeshBudget() {
     }
 }
 
+static void TestShaderUseVerification() {
+    using namespace Shader;
+    ObjectPool<IR::Inst> inst_pool{8};
+    ObjectPool<IR::Block> block_pool{1};
+    IR::Program program{};
+    auto* block = block_pool.Create(inst_pool);
+    program.blocks.push_back(block);
+    block->AppendNewInst(IR::Opcode::Phi, {});
+    auto& phi = block->Instructions().back();
+    block->AppendNewInst(IR::Opcode::IAdd32, {IR::Value{1u}, IR::Value{2u}});
+    auto& first = block->Instructions().back();
+    block->AppendNewInst(IR::Opcode::IAdd32, {IR::Value{&first}, IR::Value{&first}});
+    auto& next = block->Instructions().back();
+    phi.AddPhiOperand(block, IR::Value{&next});
+    Optimization::VerificationPass(program); // A loop phi may reference a later definition.
+    const auto rejected = [&] {
+        try {
+            Optimization::VerificationPass(program);
+        } catch (const LogicError&) {
+            return true;
+        }
+        return false;
+    };
+    first.DestructiveRemoveUsage();
+    CHECK(rejected(), "incorrect use count should fail shader verification");
+    first.DestructiveAddUsage(1);
+    first.SetArg(0, IR::Value{&next});
+    CHECK(rejected(), "a forward reference outside a phi should fail shader verification");
+}
+
 static void TestStorageSpan() {
     struct View {
         uint64_t guest_va;
@@ -5272,6 +5303,7 @@ int main(int argc, char** argv) {
     TestWave4And5PerformanceInvariants();
     TestPendingRecords();
     TestShaderPrewarm();
+    TestShaderUseVerification();
     TestStorageSpan();
     TestMeshBudget();
     TestBatch07Invariants();

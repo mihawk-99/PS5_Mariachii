@@ -1557,7 +1557,7 @@ index 4f59c720e03d8fd229b5bccba3b714cd5f8067a3..66abd60e9b32836698ade0507afa0c5b
          case 0x947: { // BRA
              // The offset's two low bits: .DIV (2) branches when the warp has diverged, .CONV (3)
 diff --git a/src/shader_recompiler/ir_opt/global_memory_to_storage_buffer_pass.cpp b/src/shader_recompiler/ir_opt/global_memory_to_storage_buffer_pass.cpp
-index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5577af5f4 100644
+index 69664e2dbb1859524831a4b3abc2a84165e154bc..3567a650610f4ffb0eeb83cbdd921a03f367689f 100644
 --- a/src/shader_recompiler/ir_opt/global_memory_to_storage_buffer_pass.cpp
 +++ b/src/shader_recompiler/ir_opt/global_memory_to_storage_buffer_pass.cpp
 @@ -7,6 +7,7 @@
@@ -1568,10 +1568,44 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
  #include <map>
  #include <optional>
  #include <tuple>
-@@ -775,14 +776,14 @@ struct TrackingConditions {
+@@ -17,6 +18,7 @@
+ #include <boost/container/small_vector.hpp>
+
+ #include "common/alignment.h"
++#include "common/container/unordered_map.h"
+ #include "shader_recompiler/environment.h"
+ #include "shader_recompiler/exception.h"
+ #include "shader_recompiler/frontend/ir/basic_block.h"
+@@ -555,7 +557,7 @@ struct TrackingConditions {
+     std::unordered_map<IR::Block*, IR::Block*> loops;
+     IR::Block* current{};
+     using BitKey = std::tuple<const IR::Inst*, u32, const IR::Inst*, int>;
+-    mutable std::map<BitKey, std::optional<Predicate>> bit_cache;
++    mutable Common::unordered_map<BitKey, std::optional<Predicate>> bit_cache;
+
+     explicit TrackingConditions(IR::Program& program) {
+         for (IR::Block* block : program.post_order_blocks) {
+@@ -614,11 +616,12 @@ struct TrackingConditions {
+             assumed
+                 ? (Constant(*assumed).has_value() ? 4 + *Constant(*assumed) : 1 + assumed->second)
+                 : 0};
+-        if (const auto found = bit_cache.find(key); found != bit_cache.end())
+-            return found->second;
+-        bit_cache[key] = std::nullopt;
++        // A placeholder terminates cycles. Recursive inserts can rehash the flat map.
++        if (const auto [it, inserted] = bit_cache.try_emplace(key); !inserted)
++            return it->second;
+         const auto result = BitImpl(value, bit, depth, assumed);
+-        bit_cache[key] = result;
++        if (result)
++            bit_cache.at(key) = result;
+         return result;
+     }
+
+@@ -775,14 +778,14 @@ struct TrackingConditions {
          return owner != owners.end() && phi->PhiBlock(arg)->GetOrder() >= owner->second->GetOrder();
      }
- 
+
 -    bool AllowsPhi(const IR::Inst* phi, size_t arg) const {
 +    bool AllowsPhi(const IR::Inst* phi, size_t arg, IR::Block* at) const {
          const auto owner = owners.find(phi);
@@ -1587,7 +1621,7 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
          if (merge == merges.end() || current_scopes == scopes.end()) {
              return true;
          }
-@@ -795,6 +796,21 @@ struct TrackingConditions {
+@@ -795,6 +798,21 @@ struct TrackingConditions {
                  }
                  const bool taken = positive == known_positive;
                  const bool bypass = phi->PhiBlock(arg) == branch.header;
@@ -1609,7 +1643,7 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
                  if (bypass == taken) {
                      return false;
                  }
-@@ -802,6 +818,10 @@ struct TrackingConditions {
+@@ -802,6 +820,10 @@ struct TrackingConditions {
          }
          return true;
      }
@@ -1618,9 +1652,9 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
 +        return AllowsPhi(phi, arg, current);
 +    }
  };
- 
+
  /// Visits the constant buffer words summed into a value, nearest first, looking through phis
-@@ -882,11 +902,16 @@ bool SumWords(const IR::Value& value, const IR::Inst* loop, WordSum& sum) {
+@@ -882,11 +904,16 @@ bool SumWords(const IR::Value& value, const IR::Inst* loop, WordSum& sum) {
  /// Finds the constant buffer words that step strided iterators (CUTLASS-style kernel parameters):
  /// words added to a loop-carried value on its back edge, and words summed with two or more other
  /// words into an offset table. A base pointer is neither.
@@ -1639,7 +1673,7 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
                  for (size_t arg = 0; arg < inst.NumArgs(); ++arg) {
                      WordSum sum;
                      SumWords(inst.Arg(arg), &inst, sum);
-@@ -894,7 +919,7 @@ StorageBufferSet CollectIteratorWords(IR::Program& program) {
+@@ -894,7 +921,7 @@ StorageBufferSet CollectIteratorWords(IR::Program& program) {
                          result.insert(sum.words.begin(), sum.words.end());
                      }
                  }
@@ -1648,7 +1682,7 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
                  WordSum sum;
                  if (SumWords(IR::Value{&inst}, nullptr, sum) && sum.words.size() >= 3) {
                      result.insert(sum.words.begin(), sum.words.end());
-@@ -902,6 +927,46 @@ StorageBufferSet CollectIteratorWords(IR::Program& program) {
+@@ -902,6 +929,46 @@ StorageBufferSet CollectIteratorWords(IR::Program& program) {
              }
          }
      }
@@ -1695,7 +1729,7 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
      std::unordered_map<const IR::Inst*, u32> indices;
      std::unordered_map<const IR::Inst*, u32> lowlinks;
      std::unordered_set<const IR::Inst*> on_stack;
-@@ -931,7 +996,10 @@ StorageBufferSet CollectIteratorWords(IR::Program& program) {
+@@ -931,7 +998,10 @@ StorageBufferSet CollectIteratorWords(IR::Program& program) {
              const bool follows_args = op == IR::Opcode::IAdd32 || op == IR::Opcode::Phi ||
                                        op == IR::Opcode::SelectU32;
              if (follows_args && frame.next_arg < inst->NumArgs()) {
@@ -1707,7 +1741,7 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
                  if (arg.IsImmediate()) {
                      continue;
                  }
-@@ -967,16 +1035,21 @@ StorageBufferSet CollectIteratorWords(IR::Program& program) {
+@@ -967,16 +1037,21 @@ StorageBufferSet CollectIteratorWords(IR::Program& program) {
                  if (add->GetOpcode() != IR::Opcode::IAdd32) {
                      continue;
                  }
@@ -1731,15 +1765,15 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
      for (IR::Block* block : program.post_order_blocks) {
          for (IR::Inst& inst : block->Instructions()) {
              if (inst.GetOpcode() == IR::Opcode::Phi) {
-@@ -984,6 +1057,7 @@ StorageBufferSet CollectIteratorWords(IR::Program& program) {
+@@ -984,6 +1059,7 @@ StorageBufferSet CollectIteratorWords(IR::Program& program) {
              }
          }
      }
 +    conditions.current = saved_current;
      return result;
  }
- 
-@@ -1158,7 +1232,7 @@ std::optional<std::pair<u32, u32>> DynamicPointerSlots(const IR::Value& offset)
+
+@@ -1158,7 +1234,7 @@ std::optional<std::pair<u32, u32>> DynamicPointerSlots(const IR::Value& offset)
  /// A stride of zero is a single slot. Returns false when a path of the offset matches no slot
  /// pattern.
  bool CollectPointerSlots(const IR::Value& offset, small_vector<std::pair<u32, u32>, 4>& slots,
@@ -1748,7 +1782,7 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
      if (offset.IsImmediate()) {
          if (std::ranges::find(slots, std::pair{offset.U32(), 0U}) == slots.end()) {
              slots.emplace_back(offset.U32(), 0U);
-@@ -1176,16 +1250,38 @@ bool CollectPointerSlots(const IR::Value& offset, small_vector<std::pair<u32, u3
+@@ -1176,16 +1252,38 @@ bool CollectPointerSlots(const IR::Value& offset, small_vector<std::pair<u32, u3
          return true;
      }
      switch (inst->GetOpcode()) {
@@ -1790,7 +1824,7 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
      }
      default:
          return false;
-@@ -1222,12 +1318,27 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
+@@ -1222,12 +1320,27 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
              };
              switch (inst->GetOpcode()) {
              case IR::Opcode::IAdd32:
@@ -1799,8 +1833,8 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
 -                    follow(inst->Arg(arg), foreign || (inst->GetOpcode() == IR::Opcode::Phi &&
 -                                                       conditions.IsBackEdge(inst, arg)));
 +                    follow(inst->Arg(arg), foreign);
-                 }
-                 break;
++                }
++                break;
 +            case IR::Opcode::Phi: {
 +                small_vector<size_t, 4> feasible;
 +                for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
@@ -1815,13 +1849,13 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
 +                }
 +                for (const size_t arg : feasible) {
 +                    follow(inst->Arg(arg), foreign || conditions.IsBackEdge(inst, arg));
-+                }
-+                break;
+                 }
+                 break;
 +            }
              case IR::Opcode::SelectU32:
                  follow(inst->Arg(1), foreign);
                  follow(inst->Arg(2), foreign);
-@@ -1250,18 +1361,22 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
+@@ -1250,18 +1363,22 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
              }
          }
      }
@@ -1850,7 +1884,7 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
              const IR::Value index{inst->Arg(0)};
              const IR::Value offset{inst->Arg(1)};
              if (index.IsImmediate() && !offset.IsImmediate()) {
-@@ -1302,25 +1417,47 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
+@@ -1302,25 +1419,47 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
              break;
          }
          case IR::Opcode::IAdd32:
@@ -1858,8 +1892,8 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
              for (size_t arg = inst->NumArgs(); arg--;) {
 -                enqueue(inst->Arg(arg));
 +                enqueue(inst->Arg(arg), foreign);
-             }
-             break;
++            }
++            break;
 +        case IR::Opcode::Phi: {
 +            small_vector<size_t, 4> feasible;
 +            for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
@@ -1877,8 +1911,8 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
 +            for (size_t idx = feasible.size(); idx--;) {
 +                const size_t arg = feasible[idx];
 +                enqueue(inst->Arg(arg), foreign || conditions.IsBackEdge(inst, arg));
-+            }
-+            break;
+             }
+             break;
 +        }
          case IR::Opcode::SelectU32:
 -            enqueue(inst->Arg(1));
@@ -1904,7 +1938,7 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
              // A pointer loaded from the memory a constant buffer pointer points to (the binding
              // reads it again for every dispatch and draw).
              // The table address: a tracked low word, or a constant buffer pointer packed whole.
-@@ -1381,29 +1518,54 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
+@@ -1381,29 +1520,54 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
                  candidates.push_back(pointer);
                  dynamic = true;
              };
@@ -1973,7 +2007,7 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
                  case IR::Opcode::CompositeExtractU32x2:
                      if (holder->Arg(1).IsImmediate() && holder->Arg(1).U32() == 0) {
                          enqueue_holder(holder->Arg(0), false);
-@@ -1444,14 +1606,18 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
+@@ -1444,14 +1608,18 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
                      table_complete = false;
                      continue;
                  }
@@ -1995,7 +2029,7 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
                      if (Common::IsAligned(pointer.offset, 8) &&
                          env.IsCbufStorageBufferPointer(pointer.index, pointer.offset)) {
                          add(pointer, via_phi || !holder_addr);
-@@ -1467,13 +1633,15 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
+@@ -1467,13 +1635,15 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
                      CollectPointerSlots(holder->Arg(1), slots, slot_visited) && !slots.empty();
                  for (const auto& [first, stride] : slots) {
                      if (stride != 0) {
@@ -2016,7 +2050,7 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
                          if (Common::IsAligned(pointer.offset, 8) &&
                              env.IsCbufIndirectStorageBufferPointer(pointer.index, pointer.offset,
                                                                     pointer.indirect)) {
-@@ -1489,39 +1657,52 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
+@@ -1489,39 +1659,52 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
              break;
          }
      }
@@ -2085,7 +2119,7 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
                  break;
              default: {
                  const auto source{sources.find(inst)};
-@@ -1529,13 +1710,13 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
+@@ -1529,13 +1712,13 @@ NativeCandidates NativePointerCandidates(const IR::U32& low_addr, Environment& e
                  break;
              }
              }
@@ -2101,8 +2135,8 @@ index 69664e2dbb1859524831a4b3abc2a84165e154bc..29f0037193a9b20d05e2267d883e55e5
 +    result.complete = complete[0].at(low_addr.InstRecursive());
      return result;
  }
- 
-@@ -2340,7 +2521,7 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
+
+@@ -2340,7 +2523,7 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
      StorageInfo info;
      // Without 64-bit integers the backend cannot route global accesses among bound buffers.
      info.bind_competing_loaded = host_info.support_int64;
@@ -2484,6 +2518,97 @@ index d3b9655f7b09f9772929aef8950b3c0fbeb2e7e9..37e4a5c056d64746d89a52d4677aefae
              } else {
                  count = std::min(count, sampled_dynamic_cap);
                  // Depth-compare sampling returns a float in Vulkan, so its image must be float
+diff --git a/src/shader_recompiler/ir_opt/verification_pass.cpp b/src/shader_recompiler/ir_opt/verification_pass.cpp
+index 3cb6b3675be93f3d71fd6171a8d736c136f3ad4f..4886d8b17e9e2d9c33d28123008b38d492b2b0f5 100644
+--- a/src/shader_recompiler/ir_opt/verification_pass.cpp
++++ b/src/shader_recompiler/ir_opt/verification_pass.cpp
+@@ -1,8 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+
+-#include <map>
+-#include <set>
+-
++#include "common/container/unordered_map.h"
+ #include "shader_recompiler/exception.h"
+ #include "shader_recompiler/frontend/ir/basic_block.h"
+ #include "shader_recompiler/frontend/ir/value.h"
+@@ -30,45 +28,40 @@ static void ValidateTypes(const IR::Program& program) {
+ }
+
+ static void ValidateUses(const IR::Program& program) {
+-    std::map<IR::Inst*, int> actual_uses;
+-    for (const auto& block : program.blocks) {
+-        for (const IR::Inst& inst : *block) {
+-            const size_t num_args{inst.NumArgs()};
+-            for (size_t i = 0; i < num_args; ++i) {
+-                const IR::Value arg{inst.Arg(i)};
+-                if (!arg.IsImmediate()) {
+-                    ++actual_uses[arg.Inst()];
+-                }
+-            }
+-        }
+-    }
+-    for (const auto& [inst, uses] : actual_uses) {
+-        if (inst->UseCount() != uses) {
+-            throw LogicError("Invalid uses in block: {}", IR::DumpProgram(program));
+-        }
++    // Count uses and check forward references in one table. A phi can mention an
++    // instruction before its definition, so track membership separately from use count.
++    struct Usage {
++        int uses{};
++        bool defined{};
++    };
++    Common::unordered_map<const IR::Inst*, Usage> usage;
++    size_t count{};
++    for (const IR::Block* const block : program.blocks) {
++        count += block->size();
+     }
+-}
+-
+-static void ValidateForwardDeclarations(const IR::Program& program) {
+-    std::set<const IR::Inst*> definitions;
++    usage.reserve(count);
+     for (const IR::Block* const block : program.blocks) {
+         for (const IR::Inst& inst : *block) {
+-            definitions.emplace(&inst);
+-            if (inst.GetOpcode() == IR::Opcode::Phi) {
+-                // Phi nodes can have forward declarations
+-                continue;
+-            }
++            usage[&inst].defined = true;
+             const size_t num_args{inst.NumArgs()};
+-            for (size_t arg = 0; arg < num_args; ++arg) {
+-                if (inst.Arg(arg).IsImmediate()) {
++            for (size_t i = 0; i < num_args; ++i) {
++                const IR::Value arg{inst.Arg(i)};
++                if (arg.IsImmediate()) {
+                     continue;
+                 }
+-                if (!definitions.contains(inst.Arg(arg).Inst())) {
++                auto& entry = usage[arg.Inst()];
++                if (!entry.defined && inst.GetOpcode() != IR::Opcode::Phi) {
+                     throw LogicError("Forward declaration in block: {}", IR::DumpBlock(*block));
+                 }
++                ++entry.uses;
+             }
+         }
+     }
++    for (const auto& [inst, entry] : usage) {
++        if (entry.uses && inst->UseCount() != entry.uses) {
++            throw LogicError("Invalid uses in block: {}", IR::DumpProgram(program));
++        }
++    }
+ }
+
+ static void ValidatePhiNodes(const IR::Program& program) {
+@@ -89,7 +82,6 @@ static void ValidatePhiNodes(const IR::Program& program) {
+ void VerificationPass(const IR::Program& program) {
+     ValidateTypes(program);
+     ValidateUses(program);
+-    ValidateForwardDeclarations(program);
+     ValidatePhiNodes(program);
+ }
+
 diff --git a/src/shader_recompiler/shader_info.h b/src/shader_recompiler/shader_info.h
 index 702bd7185bf007171e79e36482703f5d55139205..f18f634d71d666151fdd2d57ca83dc2208471dc2 100644
 --- a/src/shader_recompiler/shader_info.h
