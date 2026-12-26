@@ -3273,6 +3273,23 @@ static void TestShaderPrewarm() {
         return p;
     };
     auto loaded = load();
+    loaded->Validate(b, 132, true);
+    loaded->Validate(c, 132, true);
+    loaded->Validate({512, 16, 104}, 1024, true);
+    std::vector<uint64_t> visited;
+    loaded->VisitCompute([&](auto loc) {
+        visited.push_back(loc.payload_off);
+        return true;
+    });
+    CHECK(visited.size() == 1 && visited[0] == b.payload_off && !loaded->Observed(),
+          "only committed compute records in this application's plan qualify");
+    loaded->Validate(a, 132, true);
+    visited.clear();
+    loaded->VisitCompute([&](auto loc) {
+        visited.push_back(loc.payload_off);
+        return false;
+    });
+    CHECK(visited.size() == 1 && visited[0] == a.payload_off, "stop prewarm in read order");
     size_t reads = 0;
     auto read = [&](Cache::Location loc, std::vector<uint8_t>& out, size_t limit) {
         ++reads;

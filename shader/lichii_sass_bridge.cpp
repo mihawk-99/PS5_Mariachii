@@ -3070,7 +3070,7 @@ public:
         EnsureLoadedLocked();
     }
 
-    void StartWarmup(uint64_t program_id) {
+    void StartWarmup(uint64_t program_id, const ComputePrewarm& compile) {
         std::lock_guard<std::mutex> lk(mtx_);
         if (!program_id || warm_ || !HOT_PARAM(spirv_prewarm)) return;
         EnsureLoadedLocked();
@@ -3080,13 +3080,32 @@ public:
                       "/data/mariachii/spirv_cache/reads_%016llx_v6.idx",
                       static_cast<unsigned long long>(program_id));
         if (!warm_ || !warm_->Load(warm_path_)) return;
-        const auto bind = [&](const auto& index) {
+        const auto bind = [&](const auto& index, bool compute) {
             for (const auto& bucket : index)
-                for (const auto& loc : bucket.second) warm_->Validate(loc, write_end_);
+                for (const auto& loc : bucket.second) warm_->Validate(loc, write_end_, compute);
         };
-        bind(gfx_idx_);
-        bind(comp_idx_);
-        bind(mesh_idx_);
+        bind(gfx_idx_, false);
+        bind(comp_idx_, true);
+        bind(mesh_idx_, false);
+        if (compile) {
+            const auto start = platform::NowNs();
+            size_t attempts = 0;
+            warm_->VisitCompute([&](const DiskIndexLoc& loc) {
+                uint64_t avail = 0;
+                if (++attempts > 256 || platform::NowNs() - start >= 5'000'000'000ull ||
+                    (platform::GetCachedDmStats(&avail) && avail < (2048ull << 20))) return false;
+                std::vector<uint8_t> buf;
+                if (!ReadPayload(loc, buf, rw_fd_, nullptr, SpirvPrewarm::kPayloadLimit)) return true;
+                Reader rd{buf.data(), buf.size()};
+                std::vector<CachedEnvProbe> probes;
+                Switch2SpirvOutput cs{};
+                if (!rd.ReadVec(probes, 1024u) || !DecodeCompRest(rd, cs) || rd.rem ||
+                    cs.spirv.size() < 5 || cs.spirv[0] != 0x07230203u) return true;
+                // No guest environment exists yet. Only populate the driver cache.
+                // LookupComp still checks probes before any real dispatch.
+                return compile(cs);
+            });
+        }
         warm_running_ = pthread_create(&warm_thread_, nullptr, [](void* opaque) -> void* {
             auto& self = *static_cast<SpirvDiskCache*>(opaque);
             (void)scePthreadSetaffinity(pthread_self(), sched::kBgAcoCpuMasks[1]);
@@ -3853,11 +3872,12 @@ void PreloadSpirvDiskCache() {
 #endif
 }
 
-void PrewarmSpirvDiskCache(uint64_t program_id) {
+void PrewarmSpirvDiskCache(uint64_t program_id, const ComputePrewarm& compile) {
 #ifndef MARIACHII_HOST_BUILD
-    SpirvDiskCache::Instance().StartWarmup(program_id);
+    SpirvDiskCache::Instance().StartWarmup(program_id, compile);
 #else
     (void)program_id;
+    (void)compile;
 #endif
 }
 

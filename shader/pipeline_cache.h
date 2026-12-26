@@ -91,7 +91,7 @@ struct CompiledPipeline {
 class PipelineCache {
 public:
     bool Init(gpu::VkContext* ctx, VkPipelineLayout pipe_layout, VkFormat color_format,
-              uint64_t program_id = 0);
+              uint64_t program_id = 0, bool compute_prewarm = false);
     void Shutdown();
 
     const CompiledPipeline* GetOrCompile(const Sm86Insn* vs_sass, size_t vs_count,
@@ -323,6 +323,8 @@ private:
                                    uint32_t stencil_state,
                                    VkFormat depth_fmt, bool f2i_nan_indefinite) const;
     void SaveDiskCache();
+    bool CreateComputeObjects(uint64_t cs_gpu_va, const Switch2SpirvOutput& cs_out,
+                              CompiledPipeline& cp, bool* out_transient_oom, bool prewarm) const;
 
     struct GplKey128 {
         uint64_t k0 = 0;

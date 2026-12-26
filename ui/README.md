@@ -32,6 +32,12 @@ Press **L3 + R3** during play to cycle through Off, FPS, Compact and Full. You c
 
 The shader row turns amber while compiling and shows queued work, accumulated compile time and the cache count. It holds the result for 750 ms, then turns green and keeps the last batch time visible. Frame generation adds the base rate, output rate and target.
 
+### Compute pipeline prewarming
+
+Set `compute_prewarm=1` under `[Graphics]` in the active player's `config.ini` to build compute pipelines at startup using that application's previous shader reads. This is off by default and requires the shader disk cache. A first launch has no history to replay.
+
+Startup tries up to 256 entries and checks a five-second budget between builds. One driver call can run past that budget. Set `compute_prewarm=0` to stop building these pipelines at startup. The usual disk caches remain available.
+
 ## Home and the play diary
 
 The first button press skips the opening flourish. Moving through the shelf changes the focus ring, artwork tint and musical note. Menu navigation never vibrates the controller. Home keeps the selected game in view when switching layouts. Circle can cancel a launch while the cover is moving. Motion uses one built-in timing profile. Older animation preferences are ignored.

@@ -32,12 +32,16 @@ int main() {
           player.overlay_mode == OverlayMode::Compact && player.overlay_hotkey == 1;
     player.overlay_size_pct = 115;
     player.overlay_theme = OverlayTheme::Sol;
+    ok &= !player.compute_prewarm;
+    player.compute_prewarm = true;
+    ok &= player.Save() && Players::Open(player) && player.compute_prewarm;
     ok &= player.NeedsDownloadNotice();
     player.downloads_explained = true;
     player.download_artwork = false;
     ok &= player.Save() && Players::Open(player) && !player.download_artwork;
     ok &= player.overlay_size_pct == 115 && player.overlay_theme == OverlayTheme::Sol;
     ok &= Players::Switch(player, 1, "Guest") && player.download_artwork && player.NeedsDownloadNotice();
+    ok &= !player.compute_prewarm;
     ok &= player.overlay_size_pct == 80 && player.overlay_theme == OverlayTheme::Jardin;
     ok &= Players::Switch(player, 0) && !player.download_artwork && !player.NeedsDownloadNotice();
     ok &= player.overlay_size_pct == 115 && player.overlay_theme == OverlayTheme::Sol;
