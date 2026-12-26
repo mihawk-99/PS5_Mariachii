@@ -1110,9 +1110,19 @@ void ParallelRecorder::UpdateSimGpuBallastFromSlot(uint32_t slot, uint64_t ts_fr
 }
 #endif
 
-void ParallelRecorder::Shutdown() {
-    if (framegen_) framegen_->WaitPendingFollowups();
+void ParallelRecorder::ShutdownPresentation() {
     StopPresentThread();
+    // The last queued present can submit more frame generation work.
+    if (framegen_) {
+        framegen_->WaitPendingFollowups();
+        framegen_ = nullptr;
+    }
+    SetPresentPaceHook(nullptr, nullptr);
+    SetPresentDoneHook(nullptr, nullptr);
+}
+
+void ParallelRecorder::Shutdown() {
+    ShutdownPresentation();
     StopBgAcoWorkers();
     pthread_mutex_lock(&async_mtx_);
     async_stop_ = true;

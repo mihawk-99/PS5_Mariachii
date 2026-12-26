@@ -1060,7 +1060,6 @@ void IpcHle::SignalStop() {
 
 void IpcHle::Shutdown() {
     SignalStop();
-    keyboard_.Reset();
     if (gpu_thread_started_) {
         pthread_join(gpu_thread_, nullptr);
         gpu_thread_started_ = false;
@@ -1074,13 +1073,15 @@ void IpcHle::Shutdown() {
         pthread_join(fence_watch_thread_, nullptr);
         fence_watch_started_ = false;
     }
+    // A final present can still use the IPC hooks and flip observer after the renderer exits.
+    if (recorder_ != nullptr) {
+        recorder_->ShutdownPresentation();
+        recorder_ = nullptr;
+    }
     platform::StopFlipObserver();
+    keyboard_.Reset();
     if (guest_mem_ != nullptr) {
         guest_mem_->EndSceneTransitionReclaim();
-    }
-    if (recorder_ != nullptr) {
-        recorder_->SetPresentPaceHook(nullptr, nullptr);
-        recorder_->SetPresentDoneHook(nullptr, nullptr);
     }
     {
         std::unordered_map<uint32_t, std::shared_ptr<VdecSession>> sessions;

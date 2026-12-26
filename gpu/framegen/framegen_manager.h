@@ -173,6 +173,9 @@ public:
 #endif
 
 private:
+#ifdef MARIACHII_HOST_BUILD
+    friend struct PresentShutdownTest;
+#endif
     struct Image {
         VkImage image = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
