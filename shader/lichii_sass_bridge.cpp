@@ -60,8 +60,18 @@ ConstantFootprint AnalyzeConstantRanges(const Shader::IR::Program& program) {
     return footprint;
 }
 
+// Stored in the SPIR-V cache. Legacy texture probes (3..8) guessed the source
+// by value and could miss a second word. Let those entries miss on upgrade.
+enum class ProbeKind : uint8_t {
+    Constant = 0, Ssbo = 1, IndirectSsbo = 2,
+    CombinedType = 9, CombinedFormat = 10, CombinedInteger = 11,
+    CbufType = 12, CbufFormat = 13, CbufInteger = 14,
+    TextureType = 15, TextureFormat = 16, TextureInteger = 17,
+    Uncacheable = 255,
+};
+
 struct CachedEnvProbe {
-    uint8_t kind;     // 0=cbuf, 1=is_ssbo, 2=is_ind_ssbo, 3=tex_type, 4=tex_fmt, 5=tex_int
+    ProbeKind kind;
     uint8_t st_idx;
     uint16_t cbuf_idx;
     uint32_t arg1;
@@ -74,7 +84,7 @@ u32 EvalReadCbufValue(const ShaderEnvContext* env_ctx, u32 st_idx, u32 cbuf_inde
     if (env_ctx && st_idx < 5u && cbuf_index < 18u) {
         const uint8_t* p = env_ctx->cbuf_ptrs[st_idx][cbuf_index];
         const uint32_t sz = env_ctx->cbuf_sizes[st_idx][cbuf_index];
-        if (p != nullptr && cbuf_offset + 4u <= sz) {
+        if (p != nullptr && cbuf_offset <= sz && sz - cbuf_offset >= 4u) {
             u32 v = 0;
             std::memcpy(&v, p + cbuf_offset, 4);
             return v;
@@ -144,8 +154,8 @@ void PopulateSsboProbeMetadata(const std::vector<CachedEnvProbe>& probes, Switch
     out.unbound_ssbo_slots.clear();
     out.mapped_ssbo_keys.clear();
     for (const auto& p : probes) {
-        if (p.kind != 1u && p.kind != 2u) continue;
-        const uint32_t ind = (p.kind == 2u) ? p.arg2 : 0xFFFFFFFFu;
+        if (p.kind != ProbeKind::Ssbo && p.kind != ProbeKind::IndirectSsbo) continue;
+        const uint32_t ind = (p.kind == ProbeKind::IndirectSsbo) ? p.arg2 : 0xFFFFFFFFu;
         if (p.result == 0u) {
             out.unbound_ssbo_slots.push_back({p.cbuf_idx, p.arg1, ind});
         } else {
@@ -297,31 +307,54 @@ bool EvalIsTexturePixelFormatInteger(const ShaderEnvContext* env_ctx, u32 raw_ha
     return false;
 }
 
+bool CanStoreProbes(const std::vector<CachedEnvProbe>& probes) {
+    return std::none_of(probes.begin(), probes.end(), [](const auto& p) {
+        return p.kind == ProbeKind::Uncacheable;
+    });
+}
+
 bool VerifyCachedProbes(const std::vector<CachedEnvProbe>& probes, const ShaderEnvContext* env_ctx, bool is_compute) {
     for (const auto& p : probes) {
         uint32_t cur = 0u;
+        uint32_t handle = p.arg1;
         switch (p.kind) {
-        case 0u: cur = EvalReadCbufValue(env_ctx, p.st_idx, p.cbuf_idx, p.arg1); break;
-        case 1u: cur = EvalIsCbufSsbo(env_ctx, p.st_idx, is_compute, p.cbuf_idx, p.arg1) ? 1u : 0u; break;
-        case 2u: cur = EvalIsCbufIndirectSsbo(env_ctx, p.st_idx, is_compute, p.cbuf_idx, p.arg1, p.arg2) ? 1u : 0u; break;
-        case 3u: cur = static_cast<uint32_t>(EvalReadTextureType(env_ctx, p.arg1)); break;
-        case 4u: cur = static_cast<uint32_t>(EvalReadTexturePixelFormat(env_ctx, p.arg1)); break;
-        case 5u: cur = EvalIsTexturePixelFormatInteger(env_ctx, p.arg1) ? 1u : 0u; break;
-        case 6u: { // Semantic cbuf[st][cb][off] -> TextureType (immune to TIC slot shifts across boots!)
-            const u32 h = EvalReadCbufValue(env_ctx, p.st_idx, p.cbuf_idx, p.arg1);
-            cur = static_cast<uint32_t>(EvalReadTextureType(env_ctx, h));
+        case ProbeKind::CbufType:
+        case ProbeKind::CbufFormat:
+        case ProbeKind::CbufInteger:
+            handle = EvalReadCbufValue(env_ctx, p.st_idx, p.cbuf_idx, p.arg1);
+            break;
+        case ProbeKind::CombinedType:
+        case ProbeKind::CombinedFormat:
+        case ProbeKind::CombinedInteger: {
+            // Mirror GetTextureHandleCached, including both shifts and the bitwise OR.
+            const u32 lhs = EvalReadCbufValue(env_ctx, p.st_idx, p.cbuf_idx, p.arg1);
+            const u32 rhs = EvalReadCbufValue(env_ctx, p.st_idx, (p.arg2 >> 16) & 31u, p.arg2 & 0xFFFFu);
+            handle = (lhs << ((p.arg2 >> 21) & 31u)) | (rhs << ((p.arg2 >> 26) & 31u));
             break;
         }
-        case 7u: { // Semantic cbuf[st][cb][off] -> TexturePixelFormat
-            const u32 h = EvalReadCbufValue(env_ctx, p.st_idx, p.cbuf_idx, p.arg1);
-            cur = static_cast<uint32_t>(EvalReadTexturePixelFormat(env_ctx, h));
-            break;
+        default: break;
         }
-        case 8u: { // Semantic cbuf[st][cb][off] -> IsTexturePixelFormatInteger
-            const u32 h = EvalReadCbufValue(env_ctx, p.st_idx, p.cbuf_idx, p.arg1);
-            cur = EvalIsTexturePixelFormatInteger(env_ctx, h) ? 1u : 0u;
+        switch (p.kind) {
+        case ProbeKind::Constant: cur = EvalReadCbufValue(env_ctx, p.st_idx, p.cbuf_idx, p.arg1); break;
+        case ProbeKind::Ssbo: cur = EvalIsCbufSsbo(env_ctx, p.st_idx, is_compute, p.cbuf_idx, p.arg1); break;
+        case ProbeKind::IndirectSsbo:
+            cur = EvalIsCbufIndirectSsbo(env_ctx, p.st_idx, is_compute, p.cbuf_idx, p.arg1, p.arg2);
             break;
-        }
+        case ProbeKind::TextureType:
+        case ProbeKind::CbufType:
+        case ProbeKind::CombinedType:
+            cur = static_cast<uint32_t>(EvalReadTextureType(env_ctx, handle));
+            break;
+        case ProbeKind::TextureFormat:
+        case ProbeKind::CbufFormat:
+        case ProbeKind::CombinedFormat:
+            cur = static_cast<uint32_t>(EvalReadTexturePixelFormat(env_ctx, handle));
+            break;
+        case ProbeKind::TextureInteger:
+        case ProbeKind::CbufInteger:
+        case ProbeKind::CombinedInteger:
+            cur = EvalIsTexturePixelFormatInteger(env_ctx, handle);
+            break;
         default: return false;
         }
         if (cur != p.result) return false;
@@ -416,52 +449,61 @@ public:
 
     bool IsCbufStorageBufferPointer(u32 cbuf_index, u32 cbuf_offset) override {
         const bool r = EvalIsCbufSsbo(env_ctx_, st_idx_, stage == Shader::Stage::Compute, cbuf_index, cbuf_offset);
-        RecordProbe(1u, static_cast<uint8_t>(st_idx_), static_cast<uint16_t>(cbuf_index), cbuf_offset, 0u, r ? 1u : 0u);
+        RecordProbe(ProbeKind::Ssbo, static_cast<uint8_t>(st_idx_), static_cast<uint16_t>(cbuf_index), cbuf_offset, 0u, r ? 1u : 0u);
         return r;
     }
 
     bool IsCbufIndirectStorageBufferPointer(u32 cbuf_index, u32 cbuf_offset, u32 indirect) override {
         const bool r = EvalIsCbufIndirectSsbo(env_ctx_, st_idx_, stage == Shader::Stage::Compute, cbuf_index, cbuf_offset, indirect);
-        RecordProbe(2u, static_cast<uint8_t>(st_idx_), static_cast<uint16_t>(cbuf_index), cbuf_offset, indirect, r ? 1u : 0u);
+        RecordProbe(ProbeKind::IndirectSsbo, static_cast<uint8_t>(st_idx_), static_cast<uint16_t>(cbuf_index), cbuf_offset, indirect, r ? 1u : 0u);
         return r;
     }
 
     u32 ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) override {
-        const u32 v = EvalReadCbufValue(env_ctx_, st_idx_, cbuf_index, cbuf_offset);
+        const u32 value = ReadTextureCbufValue(cbuf_index, cbuf_offset);
+        RecordProbe(ProbeKind::Constant, st_idx_, cbuf_index, cbuf_offset, 0u, value);
+        return value;
+    }
+    u32 ReadTextureCbufValue(u32 cbuf_index, u32 cbuf_offset) override {
         if (cbuf_index < 18u) {
             read_cbuf_mask_ |= (1u << cbuf_index);
-            const uint32_t end = cbuf_offset + 4u;
-            if (end > read_cbuf_end_[cbuf_index]) read_cbuf_end_[cbuf_index] = end;
+            read_cbuf_end_[cbuf_index] = std::max(read_cbuf_end_[cbuf_index], cbuf_offset + 4u);
         }
-        recent_cb_[recent_cb_head_ & 7u] = {static_cast<uint16_t>(cbuf_index), cbuf_offset, v, true};
-        ++recent_cb_head_;
-        RecordProbe(0u, static_cast<uint8_t>(st_idx_), static_cast<uint16_t>(cbuf_index), cbuf_offset, 0u, v);
-        return v;
+        return EvalReadCbufValue(env_ctx_, st_idx_, cbuf_index, cbuf_offset);
     }
     uint32_t ReadCbufMask() const { return read_cbuf_mask_; }
     void CopyReadCbufEnds(uint32_t out_ends[18]) const {
         std::memcpy(out_ends, read_cbuf_end_, sizeof(read_cbuf_end_));
     }
-    Shader::TextureType ReadTextureType(u32 raw_handle) override {
-        const auto t = EvalReadTextureType(env_ctx_, raw_handle);
-        if (!TryUpgradeTexProbe(6u, raw_handle, static_cast<uint32_t>(t))) {
-            RecordProbe(3u, 0u, 0u, raw_handle, 0u, static_cast<uint32_t>(t));
-        }
-        return t;
+    Shader::TextureType ReadTextureType(u32 handle) override {
+        const auto type = EvalReadTextureType(env_ctx_, handle);
+        RecordProbe(ProbeKind::TextureType, 0u, 0u, handle, 0u, static_cast<u32>(type));
+        return type;
     }
-    Shader::TexturePixelFormat ReadTexturePixelFormat(u32 raw_handle) override {
-        const auto f = EvalReadTexturePixelFormat(env_ctx_, raw_handle);
-        if (!TryUpgradeTexProbe(7u, raw_handle, static_cast<uint32_t>(f))) {
-            RecordProbe(4u, 0u, 0u, raw_handle, 0u, static_cast<uint32_t>(f));
-        }
-        return f;
+    Shader::TexturePixelFormat ReadTexturePixelFormat(u32 handle) override {
+        const auto format = EvalReadTexturePixelFormat(env_ctx_, handle);
+        RecordProbe(ProbeKind::TextureFormat, 0u, 0u, handle, 0u, static_cast<u32>(format));
+        return format;
     }
-    bool IsTexturePixelFormatInteger(u32 raw_handle) override {
-        const bool r = EvalIsTexturePixelFormatInteger(env_ctx_, raw_handle);
-        if (!TryUpgradeTexProbe(8u, raw_handle, r ? 1u : 0u)) {
-            RecordProbe(5u, 0u, 0u, raw_handle, 0u, r ? 1u : 0u);
-        }
-        return r;
+    bool IsTexturePixelFormatInteger(u32 handle) override {
+        const bool integer = EvalIsTexturePixelFormatInteger(env_ctx_, handle);
+        RecordProbe(ProbeKind::TextureInteger, 0u, 0u, handle, 0u, integer);
+        return integer;
+    }
+    Shader::TextureType ReadCbufTextureType(u32 handle, const Shader::ConstBufferAddr& src) override {
+        const auto type = EvalReadTextureType(env_ctx_, handle);
+        RecordTextureProbe(src, ProbeKind::CbufType, ProbeKind::CombinedType, static_cast<u32>(type));
+        return type;
+    }
+    Shader::TexturePixelFormat ReadCbufTexturePixelFormat(u32 handle, const Shader::ConstBufferAddr& src) override {
+        const auto format = EvalReadTexturePixelFormat(env_ctx_, handle);
+        RecordTextureProbe(src, ProbeKind::CbufFormat, ProbeKind::CombinedFormat, static_cast<u32>(format));
+        return format;
+    }
+    bool IsCbufTexturePixelFormatInteger(u32 handle, const Shader::ConstBufferAddr& src) override {
+        const bool integer = EvalIsTexturePixelFormatInteger(env_ctx_, handle);
+        RecordTextureProbe(src, ProbeKind::CbufInteger, ProbeKind::CombinedInteger, integer);
+        return integer;
     }
     u32 ReadViewportTransformState() override {
         return env_ctx_ ? (env_ctx_->viewport_scale_offset_enabled ? 1u : 0u) : 1u;
@@ -495,60 +537,41 @@ public:
     void Dump(u64, u64) override {}
 
 private:
-    bool TryUpgradeTexProbe(uint8_t sem_kind, u32 raw_handle, uint32_t res) {
-        if (!probe_log_ || raw_handle == 0u) {
-            return false;
+    void RecordTextureProbe(const Shader::ConstBufferAddr& src, ProbeKind single, ProbeKind combined, u32 result) {
+        if (!probe_log_) return;
+        const u32 bank = src.has_secondary ? src.secondary_index : src.index;
+        const u32 offset = src.has_secondary ? src.secondary_offset : src.offset;
+        if (src.index >= 18u || bank >= 18u || src.offset > ConstantFootprint::kFull - 4u ||
+            offset > ConstantFootprint::kFull - 4u || src.shift_left >= 32u || src.secondary_shift_left >= 32u) {
+            RecordProbe(ProbeKind::Uncacheable, 0u, 0u, 0u, 0u, 0u);
+        } else if (!src.has_secondary && !src.shift_left && !src.secondary_shift_left) {
+            RecordProbe(single, st_idx_, src.index, src.offset, 0u, result);
+        } else {
+            // Secondary byte offset, bank and the two 5-bit shifts fit in the spare word.
+            const u32 args = offset | (bank << 16) | (src.shift_left << 21) | (src.secondary_shift_left << 26);
+            RecordProbe(combined, st_idx_, src.index, src.offset, args, result);
         }
-        uint16_t cb_idx = 0;
-        uint32_t cb_off = 0;
-        bool matched = false;
-        for (uint32_t k = 0; k < 8u; ++k) {
-            const auto& r = recent_cb_[(recent_cb_head_ - 1u - k) & 7u];
-            if (r.valid && r.val == raw_handle) {
-                cb_idx = r.cb_idx;
-                cb_off = r.cb_off;
-                matched = true;
-                break;
-            }
-        }
-        if (!matched) return false;
-        // Remove the raw ReadCbufValue probe for this texture handle and replace with semantic cbuf->tex probe
-        for (size_t i = probe_log_->size(); i > 0u; --i) {
-            const auto& p = (*probe_log_)[i - 1u];
-            if (p.kind == 0u && p.st_idx == static_cast<uint8_t>(st_idx_) &&
-                p.cbuf_idx == cb_idx && p.arg1 == cb_off && p.result == raw_handle) {
-                probe_log_->erase(probe_log_->begin() + static_cast<ptrdiff_t>(i - 1u));
-                break;
-            }
-        }
-        RecordProbe(sem_kind, static_cast<uint8_t>(st_idx_), cb_idx, cb_off, 0u, res);
-        return true;
     }
 
-    void RecordProbe(uint8_t kind, uint8_t st, uint16_t cb, uint32_t a1, uint32_t a2, uint32_t res) {
+    void RecordProbe(ProbeKind kind, uint8_t st, uint16_t cb, uint32_t a1, uint32_t a2, uint32_t res) {
         if (!probe_log_) return;
         for (const auto& p : *probe_log_) {
             if (p.kind == kind && p.st_idx == st && p.cbuf_idx == cb && p.arg1 == a1 && p.arg2 == a2) return;
         }
         if (probe_log_->size() < 256u) {
             probe_log_->push_back({kind, st, cb, a1, a2, res});
+        } else if (probe_log_->size() == 256u) {
+            // An incomplete dependency list must never validate as a hit.
+            probe_log_->push_back({ProbeKind::Uncacheable, 0u, 0u, 0u, 0u, 0u});
         }
     }
 
-    struct RecentCbRead {
-        uint16_t cb_idx = 0;
-        uint32_t cb_off = 0;
-        uint32_t val = 0;
-        bool valid = false;
-    };
     std::vector<u64> code_;
     u32 tex_bound_buf_ = 2;
     const ShaderEnvContext* env_ctx_ = nullptr;
     u32 st_idx_ = 0;
     u32 local_mem_size_ = 0;
     std::vector<CachedEnvProbe>* probe_log_ = nullptr;
-    RecentCbRead recent_cb_[8]{};
-    uint32_t recent_cb_head_ = 0;
     uint32_t read_cbuf_mask_ = 0;
     uint32_t read_cbuf_end_[18]{};
     bool is_maxwell_sass_ = false;
@@ -2883,6 +2906,7 @@ public:
     void StoreVs(const SpirvKey128& key, const std::vector<CachedEnvProbe>& probes,
                  const Switch2SpirvOutput& out, const Shader::VaryingState& stores,
                  const std::map<Shader::IR::Attribute, Shader::IR::Attribute>& legacy_map) {
+        if (!CanStoreProbes(probes)) return;
         const size_t bytes = out.spirv.size() * sizeof(uint32_t);
         if (bytes > (1024u * 1024u)) return;
         std::lock_guard<std::mutex> lk(mtx_);
@@ -2928,6 +2952,7 @@ public:
                  const std::map<Shader::IR::Attribute, Shader::IR::Attribute>& prev_legacy_map,
                  const std::vector<CachedEnvProbe>& probes,
                  const Switch2SpirvOutput& out, uint32_t fmask) {
+        if (!CanStoreProbes(probes)) return;
         const size_t bytes = out.spirv.size() * sizeof(uint32_t);
         if (bytes > (1024u * 1024u)) return;
         std::lock_guard<std::mutex> lk(mtx_);
@@ -3135,7 +3160,9 @@ public:
             Switch2GraphicsSpirvPair pair{};
             if (DecodeGfxRest(rd, pair)) {
                 for (const auto& pr : probes) {
-                    if ((pr.kind == 0u || pr.kind == 6u || pr.kind == 7u || pr.kind == 8u) && pr.cbuf_idx < 18u) {
+                    // Older records may omit constant reads from their footprint.
+                    // New texture probes already serialize both input ranges.
+                    if (pr.kind == ProbeKind::Constant && pr.cbuf_idx < 18u) {
                         const uint32_t need = pr.arg1 + 4u;
                         const uint32_t bit = 1u << pr.cbuf_idx;
                         if (pr.st_idx == 0u) {
@@ -3166,6 +3193,7 @@ public:
     }
 
     void StoreGfx(const SpirvKey128& key, std::vector<CachedEnvProbe> probes, const Switch2GraphicsSpirvPair& pair) {
+        if (!CanStoreProbes(probes)) return;
         std::vector<uint8_t> compressed;
         uint64_t csum = 0;
         if (!CompressRecord(SerializeGfxPayload(probes, pair), compressed, csum)) return;
@@ -3222,6 +3250,7 @@ public:
     }
 
     void StoreComp(const SpirvKey128& key, std::vector<CachedEnvProbe> probes, const Switch2SpirvOutput& out) {
+        if (!CanStoreProbes(probes)) return;
         std::vector<uint8_t> compressed;
         uint64_t csum = 0;
         const bool have_c = CompressRecord(SerializeCompPayload(probes, out), compressed, csum);
@@ -3265,6 +3294,7 @@ public:
     }
 
     void StoreMesh(const SpirvKey128& key, std::vector<CachedEnvProbe> probes, const Switch2MeshSpirvBundle& out) {
+        if (!CanStoreProbes(probes)) return;
         std::lock_guard<std::mutex> lk(mtx_);
         EnsureLoadedLocked();
         AppendMeshLocked(key, probes, out);

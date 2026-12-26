@@ -3661,8 +3661,7 @@ void TestTextureBufferTrackCachedAndIsInteger() {
             switch (offset) {
             case 0x20u: return 0x10u;       // integer TBUF TIC index
             case 0x24u: return 3u << 20;    // TSC index
-            case 0x30u: return 0x11u;       // normalized/float TBUF TIC index
-            case 0x34u: return 3u << 20;    // TSC index
+            case 0x30u: return (3u << 20) | 1u; // selects normalized TIC 0x11 with the same first word
             default: return 0u;
             }
         }
@@ -3705,7 +3704,7 @@ void TestTextureBufferTrackCachedAndIsInteger() {
     };
 
     IR::Inst* fetch_int = append_tbuf_fetch(0x20u, 0x24u);
-    IR::Inst* fetch_flt = append_tbuf_fetch(0x30u, 0x34u);
+    IR::Inst* fetch_flt = append_tbuf_fetch(0x20u, 0x30u);
     // Reuse combined handle (cb0[0x20] | cb0[0x24]) to verify TrackCached + descriptor dedup.
     IR::Inst* fetch_int_dup = append_tbuf_fetch(0x20u, 0x24u);
 
@@ -3721,24 +3720,26 @@ void TestTextureBufferTrackCachedAndIsInteger() {
 
     const auto& tbufs = program.info.texture_buffer_descriptors;
     CHECK(tbufs.size() == 2u, "expected 2 deduplicated texture buffer descriptors, got %zu", tbufs.size());
-    if (tbufs.size() == 2u) {
-        CHECK(tbufs[0].has_secondary && tbufs[0].cbuf_index == 0u && tbufs[0].cbuf_offset == 0x20u &&
-                  tbufs[0].secondary_cbuf_index == 0u && tbufs[0].secondary_cbuf_offset == 0x24u &&
-                  tbufs[0].is_integer,
+    const auto int_index = fetch_int->Flags<IR::TextureInstInfo>().descriptor_index.Value();
+    const auto flt_index = fetch_flt->Flags<IR::TextureInstInfo>().descriptor_index.Value();
+    CHECK(int_index < tbufs.size() && flt_index < tbufs.size() && int_index != flt_index,
+          "different secondary words must produce distinct texture descriptors");
+    if (int_index < tbufs.size() && flt_index < tbufs.size()) {
+        const auto& integer = tbufs[int_index];
+        const auto& normalized = tbufs[flt_index];
+        CHECK(integer.has_secondary && integer.cbuf_index == 0u && integer.cbuf_offset == 0x20u &&
+                  integer.secondary_cbuf_index == 0u && integer.secondary_cbuf_offset == 0x24u &&
+                  integer.is_integer,
               "combined BitwiseOr32 integer TBUF descriptor fields mismatch");
-        CHECK(tbufs[1].has_secondary && tbufs[1].cbuf_index == 0u && tbufs[1].cbuf_offset == 0x30u &&
-                  tbufs[1].secondary_cbuf_index == 0u && tbufs[1].secondary_cbuf_offset == 0x34u &&
-                  !tbufs[1].is_integer,
+        CHECK(normalized.has_secondary && normalized.cbuf_index == 0u && normalized.cbuf_offset == 0x20u &&
+                  normalized.secondary_cbuf_index == 0u && normalized.secondary_cbuf_offset == 0x30u &&
+                  !normalized.is_integer,
               "combined BitwiseOr32 non-integer TBUF descriptor fields mismatch");
     }
-    CHECK(fetch_int->Flags<IR::TextureInstInfo>().is_integer == 1u &&
-              fetch_int->Flags<IR::TextureInstInfo>().descriptor_index == 0u,
-          "integer ImageFetch flag or descriptor_index mismatch");
-    CHECK(fetch_flt->Flags<IR::TextureInstInfo>().is_integer == 0u &&
-              fetch_flt->Flags<IR::TextureInstInfo>().descriptor_index == 1u,
-          "float ImageFetch flag or descriptor_index mismatch");
+    CHECK(fetch_int->Flags<IR::TextureInstInfo>().is_integer == 1u, "integer ImageFetch flag mismatch");
+    CHECK(fetch_flt->Flags<IR::TextureInstInfo>().is_integer == 0u, "float ImageFetch flag mismatch");
     CHECK(fetch_int_dup->Flags<IR::TextureInstInfo>().is_integer == 1u &&
-              fetch_int_dup->Flags<IR::TextureInstInfo>().descriptor_index == 0u,
+              fetch_int_dup->Flags<IR::TextureInstInfo>().descriptor_index == int_index,
           "dedup integer ImageFetch flag or descriptor_index mismatch");
     std::printf("  PASS\n");
 }
@@ -4290,6 +4291,40 @@ static void TestColdCacheInvariants() {
                       "StageRamCache hit returned identical VS+FS SPIR-V");
                 shader::ClearStageRamCache();
             }
+            // TLD.B uses a texture handle assembled from two constant-buffer words.
+            const Instruction fetch[] = {
+                make_mov_f(0u, 0u), make_mov_f(1u, 0u),
+                {{0x00067a02u, 0x00800800u, 0x00000f00u, 0u}}, // MOV R6, c[2][0x20]
+                {{0x00077a02u, 0x00800900u, 0x00000f00u, 0u}}, // MOV R7, c[2][0x24]
+                {{0x06067212u, 7u, 0x078efcffu, 0u}},          // R6 = R6 | R7
+                {{0x00007367u, 0x38000006u, 0x008e0fffu, 0u}}, // TLD.B.LZ.2D R0, R0, R6
+                kExit,
+            };
+            std::memcpy(fm + kFsVa + sizeof(fs_hdr), fetch, sizeof(fetch));
+            uint32_t cb[10]{}, tic[4][8]{};
+            tic[3][0] = 3u << 7; // Integer component type
+            env.tic_pool_ptr = reinterpret_cast<const uint8_t*>(tic);
+            env.cbuf_ptrs[1][2] = reinterpret_cast<const uint8_t*>(cb);
+            env.cbuf_sizes[1][2] = sizeof(cb);
+            const auto compile = [&](uint32_t first, uint32_t second) {
+                cb[8] = first;
+                cb[9] = second;
+                return shader::CompileSwitch2GraphicsPairToSpirv(fm, kVsVa, kVsVa, kFsVa, kFsVa, &env);
+            };
+            const auto original = compile(1u, 3u << 20);
+            CHECK(original.ok && original.fs_cbuf_sizes[2] >= sizeof(cb),
+                  "split texture handle must retain both reads: %s", original.error);
+            const auto hits = shader::GetSpirvCompileStats().fs_stage_hits;
+            const auto moved = compile(2u, 4u << 20);
+            CHECK(moved.ok && moved.fs_spirv == original.fs_spirv &&
+                      shader::GetSpirvCompileStats().fs_stage_hits == hits + 1,
+                  "relocating a texture without changing its properties should reuse the fragment shader");
+            const auto after_move = shader::GetSpirvCompileStats().fs_stage_hits;
+            const auto integer = compile(2u, 1u);
+            CHECK(integer.ok && integer.fs_spirv != original.fs_spirv &&
+                      shader::GetSpirvCompileStats().fs_stage_hits == after_move,
+                  "changing the second handle word to select an integer texture must invalidate the shader");
+            shader::ClearStageRamCache();
             munmap(fm_raw, kArenaSz);
         }
     }

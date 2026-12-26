@@ -818,6 +818,33 @@ index 4ba78731ed29ccfbb65d48450fb64a44f67befae..b145847e7a545081edd48d5f368fb4d2
  
      // Task and mesh programs. Their stage buffer: the task's output region is the task payload
      // (the mesh stage's input region); the mesh output regions live in workgroup memory until
+diff --git a/src/shader_recompiler/environment.h b/src/shader_recompiler/environment.h
+index 686a18c213a7e3517efd11a9ed566eaf7d5fb356..5fead462959544ace136d7d4124ab9b9b6d873ac 100644
+--- a/src/shader_recompiler/environment.h
++++ b/src/shader_recompiler/environment.h
+@@ -142,6 +142,22 @@ public:
+
+     virtual void Dump(u64 pipeline_hash, u64 shader_hash) = 0;
+
++    // A texture query can reuse a descriptor property across slot changes.
++    // Keep ordinary constant reads separate even when they use the same buffer word.
++    [[nodiscard]] virtual u32 ReadTextureCbufValue(u32 index, u32 offset) {
++        return ReadCbufValue(index, offset);
++    }
++    [[nodiscard]] virtual TextureType ReadCbufTextureType(u32 handle, const ConstBufferAddr&) {
++        return ReadTextureType(handle);
++    }
++    [[nodiscard]] virtual TexturePixelFormat ReadCbufTexturePixelFormat(u32 handle,
++                                                                       const ConstBufferAddr&) {
++        return ReadTexturePixelFormat(handle);
++    }
++    [[nodiscard]] virtual bool IsCbufTexturePixelFormatInteger(u32 handle, const ConstBufferAddr&) {
++        return IsTexturePixelFormatInteger(handle);
++    }
++
+     [[nodiscard]] const ProgramHeader& SPH() const noexcept {
+         return sph;
+     }
 diff --git a/src/shader_recompiler/frontend/ampere/lower_to_maxwell.h b/src/shader_recompiler/frontend/ampere/lower_to_maxwell.h
 index 4f59c720e03d8fd229b5bccba3b714cd5f8067a3..66abd60e9b32836698ade0507afa0c5b2df0c0a8 100644
 --- a/src/shader_recompiler/frontend/ampere/lower_to_maxwell.h
@@ -2177,12 +2204,67 @@ index 35e7797e19896df84031fa0576c89baf9abcaca9..a1fc4f00e78397e5e521c5d8ea819c16
          for (IR::Inst& inst : (*block)->Instructions()) {
              if (inst.GetOpcode() == IR::Opcode::Phi) {
 diff --git a/src/shader_recompiler/ir_opt/texture_pass.cpp b/src/shader_recompiler/ir_opt/texture_pass.cpp
-index d3b9655f7b09f9772929aef8950b3c0fbeb2e7e9..37e4a5c056d64746d89a52d4677aefae73d1241b 100644
+index d3b9655f7b09f9772929aef8950b3c0fbeb2e7e9..98ea5442bfc85294aaf9e6054f6f808fb93c8e55 100644
 --- a/src/shader_recompiler/ir_opt/texture_pass.cpp
 +++ b/src/shader_recompiler/ir_opt/texture_pass.cpp
-@@ -544,18 +544,35 @@ static inline bool IsTexturePixelFormatIntegerCached(Environment& env,
+@@ -498,27 +498,28 @@ bool IsTextureInstruction(const IR::Inst& inst) {
  }
- 
+ // Per-pass caches
+
+-static inline u32 ReadCbufCached(Environment& env, u32 index, u32 offset) {
++static inline u32 ReadTextureCbufCached(Environment& env, u32 index, u32 offset) {
+     const CbufWordKey k{index, offset};
+     if (auto it = env.cbuf_word_cache.find(k); it != env.cbuf_word_cache.end())
+         return it->second;
+-    const u32 v = env.ReadCbufValue(index, offset);
++    const u32 v = env.ReadTextureCbufValue(index, offset);
+     env.cbuf_word_cache.emplace(k, v);
+     return v;
+ }
+
++static HandleKey TextureHandleKey(const ConstBufferAddr& cbuf) {
++    return {cbuf.index, cbuf.offset, cbuf.shift_left, cbuf.secondary_index, cbuf.secondary_offset,
++            cbuf.secondary_shift_left, cbuf.count, cbuf.has_secondary};
++}
++
+ static inline u32 GetTextureHandleCached(Environment& env, const ConstBufferAddr& cbuf) {
+-    // Must all be uniquely different variables
+-    // If has secondary, then it will be cbuf.secondary_{index|offset}, else its 0.
+-    // So we can just hand it out the raw variable without using sec_idx or sec_off
+-    // because comparing 0 against 0 will yield true.
+-    const HandleKey hk{cbuf.index, cbuf.offset, cbuf.shift_left, cbuf.secondary_index, cbuf.secondary_offset, cbuf.secondary_shift_left, cbuf.count, cbuf.has_secondary};
++    const auto hk = TextureHandleKey(cbuf);
+     if (auto it = env.handle_cache.find(hk); it != env.handle_cache.end())
+         return it->second;
+     const u32 sec_idx = cbuf.has_secondary ? cbuf.secondary_index  : cbuf.index;
+     const u32 sec_off = cbuf.has_secondary ? cbuf.secondary_offset : cbuf.offset;
+-    const u32 lhs = ReadCbufCached(env, cbuf.index, cbuf.offset) << cbuf.shift_left;
+-    const u32 rhs = ReadCbufCached(env, sec_idx, sec_off) << cbuf.secondary_shift_left;
++    const u32 lhs = cbuf.shift_left < 32 ? ReadTextureCbufCached(env, cbuf.index, cbuf.offset) << cbuf.shift_left : 0;
++    const u32 rhs = cbuf.secondary_shift_left < 32 ? ReadTextureCbufCached(env, sec_idx, sec_off) << cbuf.secondary_shift_left : 0;
+     const u32 handle = lhs | rhs;
+     env.handle_cache.emplace(hk, handle);
+     return handle;
+@@ -530,32 +531,49 @@ static inline u32 GetTextureHandleCached(Environment& env, const ConstBufferAddr
+ // ImageQueryDimensions case, which has none).
+ static inline TextureType ReadTextureTypeCached(Environment& env, const ConstBufferAddr& cbuf) {
+     if (cbuf.handle_program != ~0U) return TextureType::Color2D;
+-    return env.ReadTextureType(GetTextureHandleCached(env, cbuf));
++    return env.ReadCbufTextureType(GetTextureHandleCached(env, cbuf), cbuf);
+ }
+ static inline TexturePixelFormat ReadTexturePixelFormatCached(Environment& env,
+                                                                 const ConstBufferAddr& cbuf) {
+     if (cbuf.handle_program != ~0U) return TexturePixelFormat::A8B8G8R8_UNORM;
+-    return env.ReadTexturePixelFormat(GetTextureHandleCached(env, cbuf));
++    return env.ReadCbufTexturePixelFormat(GetTextureHandleCached(env, cbuf), cbuf);
+ }
+ static inline bool IsTexturePixelFormatIntegerCached(Environment& env,
+                                                         const ConstBufferAddr& cbuf) {
+     if (cbuf.handle_program != ~0U) return false;
+-    return env.IsTexturePixelFormatInteger(GetTextureHandleCached(env, cbuf));
++    return env.IsCbufTexturePixelFormatInteger(GetTextureHandleCached(env, cbuf), cbuf);
+ }
+
  
 -std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block);
 -static inline std::optional<ConstBufferAddr> TrackCached(const IR::Value& v, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
@@ -2216,16 +2298,16 @@ index d3b9655f7b09f9772929aef8950b3c0fbeb2e7e9..37e4a5c056d64746d89a52d4677aefae
 -    return Track(v, env, host_info, block);
 +    return Track(v, env, host_info, block, ctx);
  }
- 
+
 -std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block);
 +std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block, TrackContext* ctx = nullptr);
- 
+
  bool IsMemoryLoad(IR::Opcode opcode) {
      switch (opcode) {
-@@ -632,7 +649,11 @@ bool ReachesOutsideLoads(const IR::Value& value, const IR::Inst* target, const I
+@@ -632,7 +650,11 @@ bool ReachesOutsideLoads(const IR::Value& value, const IR::Inst* target, const I
      return false;
  }
- 
+
 -std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
 +std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block, TrackContext* ctx) {
 +    TrackContext local_ctx;
@@ -2235,7 +2317,7 @@ index d3b9655f7b09f9772929aef8950b3c0fbeb2e7e9..37e4a5c056d64746d89a52d4677aefae
      // A value loaded from memory is not a constant buffer word, whatever its address is built
      // from: the search does not look into a load's operands (a handle read from a storage
      // buffer would otherwise be taken from the buffer's address in the constant buffer).
-@@ -647,8 +668,12 @@ std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, c
+@@ -647,8 +669,12 @@ std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, c
      while (!queue.empty()) {
          const IR::Inst* const inst{queue.front()};
          queue.pop();
@@ -2250,7 +2332,7 @@ index d3b9655f7b09f9772929aef8950b3c0fbeb2e7e9..37e4a5c056d64746d89a52d4677aefae
          }
          if (IsMemoryLoad(inst->GetOpcode()) || IsCbufLoad(inst->GetOpcode())) {
              continue;
-@@ -667,6 +692,22 @@ std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, c
+@@ -667,6 +693,22 @@ std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, c
          if (IsTextureInstruction(*inst) || IsFloatValue(*inst)) {
              continue;
          }
@@ -2273,7 +2355,7 @@ index d3b9655f7b09f9772929aef8950b3c0fbeb2e7e9..37e4a5c056d64746d89a52d4677aefae
          for (size_t arg = inst->NumArgs(); arg--;) {
              const IR::Value arg_value{ResolveConditionalPhi(inst->Arg(arg), block)};
              if (arg_value.IsImmediate()) {
-@@ -885,6 +926,121 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
+@@ -885,6 +927,121 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
      case IR::Opcode::GetCbufU32:
      case IR::Opcode::LoadStorage32:
          return load_word(inst, 0);
@@ -2395,10 +2477,14 @@ index d3b9655f7b09f9772929aef8950b3c0fbeb2e7e9..37e4a5c056d64746d89a52d4677aefae
      case IR::Opcode::CompositeExtractU32x2:
      case IR::Opcode::CompositeExtractU32x3:
      case IR::Opcode::CompositeExtractU32x4: {
-@@ -1239,13 +1395,13 @@ std::optional<u32> TryGetConstant(IR::Value& value, Environment& env) {
-     return ReadCbufCached(env, index_number, offset_number);
+@@ -1236,16 +1393,16 @@ std::optional<u32> TryGetConstant(IR::Value& value, Environment& env) {
+         return std::nullopt;
+     }
+     const auto offset_number = offset.U32();
+-    return ReadCbufCached(env, index_number, offset_number);
++    return env.ReadCbufValue(index_number, offset_number);
  }
- 
+
 -std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
 +std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block, TrackContext* ctx) {
      switch (inst->GetOpcode()) {
@@ -2412,7 +2498,7 @@ index d3b9655f7b09f9772929aef8950b3c0fbeb2e7e9..37e4a5c056d64746d89a52d4677aefae
          if (!lhs || !rhs) {
              return std::nullopt;
          }
-@@ -1277,7 +1433,7 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
+@@ -1277,7 +1434,7 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
          if (!shift.IsImmediate()) {
              return std::nullopt;
          }
@@ -2421,7 +2507,7 @@ index d3b9655f7b09f9772929aef8950b3c0fbeb2e7e9..37e4a5c056d64746d89a52d4677aefae
          if (lhs) {
              lhs->shift_left = shift.U32();
          }
-@@ -1305,7 +1461,7 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
+@@ -1305,7 +1462,7 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
                  return std::nullopt;
              } while (false);
          }
@@ -2430,7 +2516,7 @@ index d3b9655f7b09f9772929aef8950b3c0fbeb2e7e9..37e4a5c056d64746d89a52d4677aefae
          if (lhs) {
              lhs->shift_left = static_cast<u32>(std::countr_zero(op2.U32()));
          }
-@@ -1337,12 +1493,12 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
+@@ -1337,12 +1494,12 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
              vec_inst->GetOpcode() == IR::Opcode::CompositeConstructU32x3 ||
              vec_inst->GetOpcode() == IR::Opcode::CompositeConstructU32x4) {
              if (elem < vec_inst->NumArgs()) {
@@ -2445,16 +2531,16 @@ index d3b9655f7b09f9772929aef8950b3c0fbeb2e7e9..37e4a5c056d64746d89a52d4677aefae
              if (!addr) {
                  return std::nullopt;
              }
-@@ -1566,7 +1722,7 @@ public:
+@@ -1566,7 +1723,7 @@ public:
            texture_descriptors{texture_descriptors_}, image_descriptors{image_descriptors_} {}
- 
+
      u32 Add(const TextureBufferDescriptor& desc) {
 -        return Add(texture_buffer_descriptors, desc, [&desc](const auto& existing) {
 +        const u32 index{Add(texture_buffer_descriptors, desc, [&desc](const auto& existing) {
              return desc.cbuf_index == existing.cbuf_index &&
                     desc.cbuf_offset == existing.cbuf_offset &&
                     desc.shift_left == existing.shift_left &&
-@@ -1576,7 +1732,9 @@ public:
+@@ -1576,7 +1733,9 @@ public:
                     desc.count == existing.count && desc.size_shift == existing.size_shift &&
                     desc.has_secondary == existing.has_secondary &&
                     desc.handle_program == existing.handle_program;
@@ -2463,9 +2549,39 @@ index d3b9655f7b09f9772929aef8950b3c0fbeb2e7e9..37e4a5c056d64746d89a52d4677aefae
 +        texture_buffer_descriptors[index].is_integer |= desc.is_integer;
 +        return index;
      }
- 
+
      u32 Add(const ImageBufferDescriptor& desc) {
-@@ -1972,8 +2130,10 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
+@@ -1794,23 +1953,18 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
+         program.info.texture_descriptors,
+         program.info.image_descriptors,
+     };
+-    bool has_last_is_integer{false};
+-    u32 last_cbuf_index{};
+-    u32 last_cbuf_offset{};
++    std::optional<HandleKey> last_integer_key;
+     bool last_is_integer{false};
+     const auto is_texture_pixel_format_integer{[&](const ConstBufferAddr& cbuf_addr) {
+         if (cbuf_addr.handle_program != ~0U) {
+-            // Every handle program is at cbuf 0 offset 0: the cache below can't tell them apart.
+             return IsTexturePixelFormatIntegerCached(env, cbuf_addr);
+         }
+-        if (has_last_is_integer && last_cbuf_index == cbuf_addr.index &&
+-            last_cbuf_offset == cbuf_addr.offset) {
+-            return last_is_integer;
++        // Split handles can share a primary word but select different texture formats.
++        const auto key = TextureHandleKey(cbuf_addr);
++        if (last_integer_key != key) {
++            last_is_integer = IsTexturePixelFormatIntegerCached(env, cbuf_addr);
++            last_integer_key = key;
+         }
+-        last_is_integer = IsTexturePixelFormatIntegerCached(env, cbuf_addr);
+-        last_cbuf_index = cbuf_addr.index;
+-        last_cbuf_offset = cbuf_addr.offset;
+-        has_last_is_integer = true;
+         return last_is_integer;
+     }};
+     // A handle program has no descriptor to read a type from, and ImageQueryDimensions carries
+@@ -1972,8 +2126,10 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
          }
          default:
              if (flags.type == TextureType::Buffer) {
@@ -2476,7 +2592,7 @@ index d3b9655f7b09f9772929aef8950b3c0fbeb2e7e9..37e4a5c056d64746d89a52d4677aefae
                      .cbuf_index = cbuf.index,
                      .cbuf_offset = cbuf.offset,
                      .shift_left = cbuf.shift_left,
-@@ -1984,6 +2144,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
+@@ -1984,6 +2140,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                      .size_shift = size_shift,
                      .handle_program = cbuf.handle_program,
                  });
