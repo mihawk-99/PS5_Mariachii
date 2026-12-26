@@ -171,6 +171,7 @@ bool RunLiveTitleBringUp(memory::GuestMemory& mem, const char* title_name, const
         }
     }
     auto recorder = std::make_unique<gpu::ParallelRecorder>();
+    if (ui_cfg) recorder->SetFastComputeCompile(ui_cfg->fast_compute_compile);
     auto framegen = std::make_unique<gpu::FrameGenManager>();
     auto stage1 = std::make_unique<gpu::Stage1FrontEnd>();
     auto perf_overlay = std::make_unique<ui::PerfOverlay>();

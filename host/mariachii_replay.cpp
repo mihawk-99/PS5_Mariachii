@@ -22,6 +22,7 @@
 #include "gpu/vk_context.h"
 #include "platform/ps5/log.h"
 #include "shader/lichii_sass_bridge.h"
+#include "shader/spirv_builder.h"
 
 #include <png.h>
 #include <sys/mman.h>
@@ -1570,6 +1571,41 @@ int RunStage1SelfTest() {
     return 0;
 }
 
+static bool TestLargeComputeBuild(shader::PipelineCache& cache) {
+    shader::SpirvBuilder b;
+    const auto v = b.TypeVoid(), u = b.TypeInt(32, 0), cond = b.ConstTrue(b.TypeBool());
+    const auto x = b.ConstU32(u, 1);
+    auto value = b.ConstU32(u, 0);
+    uint32_t block = 0;
+    const auto fn = b.BeginMain(v, b.TypeFunction(v), &block);
+    b.SetEntryPoint(b.ExecGLCompute, fn, "main", {});
+    b.SetLocalSize(fn, 1, 1, 1);
+    // Cross the 256 KiB threshold with the same shape as predicated moves.
+    for (unsigned i = 0; i < 3300; ++i) {
+        const auto arm = b.AllocId(), merge = b.AllocId();
+        b.EmitSelectionMerge(merge);
+        b.EmitBranchConditional(cond, arm, merge);
+        b.EmitLabel(arm);
+        b.EmitBranch(merge);
+        b.EmitLabel(merge);
+        value = b.EmitPhi2(u, x, arm, value, block);
+        block = merge;
+    }
+    b.EndMain();
+    shader::Switch2SpirvOutput cs{};
+    cs.ok = true;
+    cs.spirv = b.Finalize();
+    const uint32_t wg[] = {1, 1, 1};
+    for (int i = 0; i < 2; ++i) {
+        shader::CompiledPipeline cp{};
+        if (!cache.BuildSwitch2ComputePipeline(0, cs, wg, &cp, nullptr)) return false;
+        const bool ok = cp.pipeline && cp.is_compute && cp.vs_spirv_bytes == cs.spirv.size() * 4;
+        cache.DestroyCompiledPipeline(cp);
+        if (!ok) return false;
+    }
+    return true;
+}
+
 static bool TestEarlyPipelineBuilds(gpu::ParallelRecorder& rec) {
     auto& cache = rec.TestPipelineCache();
     rec.SetBgAsyncAcoEnabled(true);
@@ -1668,6 +1704,7 @@ int RunVkMultiFrameSelfTest(bool force_sw) {
 
     auto rec_owner = std::make_unique<gpu::ParallelRecorder>();
     auto& rec = *rec_owner;
+    rec.SetFastComputeCompile(true);
     if (!rec.Init(&vk)) {
         std::fprintf(stderr, "vk-self-test FAIL: ParallelRecorder::Init failed\n");
         munmap(raw_mem, kGuestSize);
@@ -3724,6 +3761,10 @@ int RunVkMultiFrameSelfTest(bool force_sw) {
         }
     }
 
+    if (!TestLargeComputeBuild(rec.TestPipelineCache())) {
+        std::fprintf(stderr, "vk-self-test FAIL: large compute pipeline creation or reuse\n");
+        ++errs;
+    }
     if (!TestEarlyPipelineBuilds(rec)) {
         std::fprintf(stderr, "vk-self-test FAIL: early pipeline publication or join\n");
         ++errs;

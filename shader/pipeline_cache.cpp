@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "shader/pipeline_cache.h"
+#include "shader/spirv_builder.h"
 #include "gpu/tegra_regs.h"
 #include "platform/ps5/log.h"
 #include "platform/shader_reserve.h"
@@ -1492,7 +1493,9 @@ bool PipelineCache::BuildSwitch2ComputePipeline(uint64_t cs_gpu_va,
     dslci.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_DESCRIPTOR_BUFFER_BIT_EXT;
     dslci.bindingCount = static_cast<uint32_t>(vk_bindings.size());
     dslci.pBindings = vk_bindings.empty() ? nullptr : vk_bindings.data();
-    if (ctx_->CreateDescriptorSetLayout(ctx_->device, &dslci, nullptr, &dsl) != VK_SUCCESS) {
+    VkResult vr = ctx_->CreateDescriptorSetLayout(ctx_->device, &dslci, nullptr, &dsl);
+    if (vr != VK_SUCCESS) {
+        if (out_transient_oom && TransientAllocationFailure(vr)) *out_transient_oom = true;
         return false;
     }
     VkPushConstantRange cpcr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 48u};
@@ -1503,18 +1506,9 @@ bool PipelineCache::BuildSwitch2ComputePipeline(uint64_t cs_gpu_va,
     plci.pSetLayouts = &dsl;
     plci.pushConstantRangeCount = 1;
     plci.pPushConstantRanges = &cpcr;
-    if (ctx_->CreatePipelineLayout(ctx_->device, &plci, nullptr, &pl) != VK_SUCCESS) {
-        ctx_->DestroyDescriptorSetLayout(ctx_->device, dsl, nullptr);
-        return false;
-    }
-
-    VkShaderModule cs_mod = VK_NULL_HANDLE;
-    VkShaderModuleCreateInfo smci{};
-    smci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    smci.codeSize = cs_out.spirv.size() * sizeof(uint32_t);
-    smci.pCode = cs_out.spirv.data();
-    if (ctx_->CreateShaderModule(ctx_->device, &smci, nullptr, &cs_mod) != VK_SUCCESS) {
-        ctx_->DestroyPipelineLayout(ctx_->device, pl, nullptr);
+    vr = ctx_->CreatePipelineLayout(ctx_->device, &plci, nullptr, &pl);
+    if (vr != VK_SUCCESS) {
+        if (out_transient_oom && TransientAllocationFailure(vr)) *out_transient_oom = true;
         ctx_->DestroyDescriptorSetLayout(ctx_->device, dsl, nullptr);
         return false;
     }
@@ -1552,22 +1546,53 @@ bool PipelineCache::BuildSwitch2ComputePipeline(uint64_t cs_gpu_va,
                            : 0u;
     cpci.stage.pNext = cs_uses_sg ? &cs_sg32 : nullptr;
     cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    cpci.stage.module = cs_mod;
     cpci.stage.pName = "main";
     cpci.layout = pl;
 
     ShaderArenaGuard arena;
     if (!arena) {
         if (out_transient_oom) *out_transient_oom = true;
-        ctx_->DestroyShaderModule(ctx_->device, cs_mod, nullptr);
         ctx_->DestroyPipelineLayout(ctx_->device, pl, nullptr);
         ctx_->DestroyDescriptorSetLayout(ctx_->device, dsl, nullptr);
         return false;
     }
     VkPipeline pipe = VK_NULL_HANDLE;
-    const VkResult vr = ctx_->CreateComputePipelines(ctx_->device, vk_pipe_cache_, 1, &cpci, nullptr, &pipe);
+    auto create = [&](const std::vector<uint32_t>& code, VkPipelineCreateFlags flags) {
+        VkShaderModuleCreateInfo smci{};
+        smci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        smci.codeSize = code.size() * sizeof(uint32_t);
+        smci.pCode = code.data();
+        VkResult result = ctx_->CreateShaderModule(ctx_->device, &smci, nullptr, &cpci.stage.module);
+        if (result != VK_SUCCESS) return result;
+        cpci.flags = VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT | flags;
+        result = ctx_->CreateComputePipelines(ctx_->device, vk_pipe_cache_, 1, &cpci, nullptr, &pipe);
+        ctx_->DestroyShaderModule(ctx_->device, cpci.stage.module, nullptr);
+        return result;
+    };
+    // Preserve native hits from previous releases. Only rewrite large cold
+    // modules, where thousands of empty blocks can dominate driver time.
+    constexpr size_t kLargeComputeBytes = 256u << 10;
+    const bool large = cs_out.spirv.size() * sizeof(uint32_t) >= kLargeComputeBytes;
+    const bool probe = large && ctx_->has_pipeline_cache_control && vk_pipe_cache_;
+    constexpr auto kProbe = VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+    vr = probe ? create(cs_out.spirv, kProbe) : VK_PIPELINE_COMPILE_REQUIRED;
+    if (vr == VK_PIPELINE_COMPILE_REQUIRED) {
+        std::vector<uint32_t> folded;
+        if (large) folded = FoldEmptySelections(cs_out.spirv);
+        const auto& code = folded.empty() ? cs_out.spirv : folded;
+        // RADV keys optimized and reduced-optimization pipelines separately.
+        // Prefer either form of the optimized shader before requesting a fast build.
+        const bool fast = probe && fast_compute_compile_;
+        if (fast && !folded.empty()) vr = create(code, kProbe);
+        if (vr == VK_PIPELINE_COMPILE_REQUIRED) {
+            vr = create(code, fast ? VkPipelineCreateFlags{VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT} : 0u);
+        }
+        if ((fast || !folded.empty()) && vr != VK_SUCCESS &&
+            !TransientAllocationFailure(vr) && vr != VK_ERROR_DEVICE_LOST) {
+            vr = create(cs_out.spirv, 0);
+        }
+    }
     arena.Finish();
-    ctx_->DestroyShaderModule(ctx_->device, cs_mod, nullptr);
     const uint64_t elapsed_ns = platform::NowNs() - t0;
     compile_ns_.fetch_add(elapsed_ns, std::memory_order_relaxed);
     GlobalPsoTelemetry().cs_aco_n.fetch_add(1u, std::memory_order_relaxed);

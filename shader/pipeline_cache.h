@@ -93,6 +93,7 @@ public:
     bool Init(gpu::VkContext* ctx, VkPipelineLayout pipe_layout, VkFormat color_format,
               uint64_t program_id = 0);
     void Shutdown();
+    void SetFastComputeCompile(bool enabled) { fast_compute_compile_ = enabled; }
 
     const CompiledPipeline* GetOrCompile(const Sm86Insn* vs_sass, size_t vs_count,
                                          const Sm86Insn* fs_sass, size_t fs_count);
@@ -369,6 +370,7 @@ private:
     void DestroyGplCaches();
 
     gpu::VkContext* ctx_ = nullptr;
+    bool fast_compute_compile_ = false;
     VkPipelineLayout pipe_layout_ = VK_NULL_HANDLE;
     VkFormat color_format_ = VK_FORMAT_R8G8B8A8_UNORM;
     VkPipelineCache vk_pipe_cache_ = VK_NULL_HANDLE;

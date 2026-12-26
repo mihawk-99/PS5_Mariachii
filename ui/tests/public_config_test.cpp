@@ -42,8 +42,12 @@ int main() {
     ok &= Players::Switch(player, 0) && !player.download_artwork && !player.NeedsDownloadNotice();
     ok &= player.overlay_size_pct == 115 && player.overlay_theme == OverlayTheme::Sol;
     ok &= Players::Switch(player, 1) && player.download_artwork;
+    ok &= !player.fast_compute_compile;
+    player.fast_compute_compile = true;
+    ok &= player.Save() && Players::Open(player) && player.fast_compute_compile;
     ok &= Players::SetOffline(player, true) && Players::Open(player) && player.offline && player.download_artwork;
     ok &= Players::Switch(player, 0) && player.offline && !player.download_artwork;
+    ok &= !player.fast_compute_compile;
     ok &= Players::SetOffline(player, false) && Players::Open(player) && !player.offline && !player.download_artwork;
     ok &= Players::Switch(player, 1) && !player.offline && player.download_artwork;
     for (const char* size : {"79", "98", "135", "105abc", "4294967396"}) {
