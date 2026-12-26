@@ -2008,8 +2008,19 @@ void IpcHle::RenderSealedFrame() {
             dbg_dyn_bytes += sz;
             return true;
         };
-        // Page-straddling GPU-VA vertex buffer upload: copies across non-contiguous GMMU page mappings
-        // and queues any unmapped tail for zero-fill by the recording workers.
+        // A contiguous GPU range can have unrelated CPU backing on either side of a page.
+        auto visit_mapped = [&](uint64_t gva, uint64_t sz, auto visit) {
+            uint64_t done = 0;
+            while (done < sz) {
+                uint64_t span = 0;
+                const uint64_t scpu = TranslateGpuVaSpan(gva + done, &span);
+                if (scpu < 0x100000ull || scpu >= 0x4000000000ull || span == 0) break;
+                const auto take = std::min<uint64_t>({sz - done, span, 0x4000000000ull - scpu});
+                visit(done, fastmem_base_ + scpu, take);
+                done += take;
+            }
+            return done;
+        };
         auto alloc_dyn_vtx_gva = [&](uint64_t gva, uint64_t sz, uint64_t* out_off) -> bool {
             void* dcpu = nullptr;
             uint64_t hva = 0;
@@ -2017,18 +2028,10 @@ void IpcHle::RenderSealedFrame() {
                 return false;
             }
             auto* dst = static_cast<uint8_t*>(dcpu);
-            uint64_t done = 0;
-            while (done < sz) {
-                uint64_t span = 0;
-                const uint64_t scpu = TranslateGpuVaSpan(gva + done, &span);
-                if (scpu < 0x100000ull || scpu >= 0x4000000000ull || span == 0) {
-                    recorder_->QueuePendingVtxZero(dst + done, static_cast<size_t>(sz - done));
-                    break;
-                }
-                const uint64_t take = (sz - done < span) ? (sz - done) : span;
-                recorder_->QueuePendingVtxCopy(dst + done, fastmem_base_ + scpu, static_cast<size_t>(take));
-                done += take;
-            }
+            const auto done = visit_mapped(gva, sz, [&](uint64_t offset, const uint8_t* src, uint64_t count) {
+                recorder_->QueuePendingVtxCopy(dst + offset, src, count);
+            });
+            if (done < sz) recorder_->QueuePendingVtxZero(dst + done, sz - done);
             *out_off = hva - vtx_base;
             ++dbg_dyn_copies;
             dbg_dyn_bytes += sz;
@@ -2433,20 +2436,28 @@ void IpcHle::RenderSealedFrame() {
                         // Pre-snapshotted IB already uploaded directly to vtx_ring.
                     } else if (cdv.ib_bytes > 0) {
                         uint64_t hoff = 0;
-                        if (upload_dedup(cdv.ib_cpu_off, cdv.ib_bytes, &hoff)) {
+                        const bool uploaded = cdv.ib_in_span
+                            ? upload_dedup(cdv.ib_cpu_off, cdv.ib_bytes, &hoff)
+                            : upload_dedup_gva(cdv.ib_gva, cdv.ib_bytes, &hoff);
+                        if (uploaded) {
                             dr->host_ib_off = hoff;
                         }
-                    } else if (dr->indexed && dr->ib_gpu_va != 0 && (dr->indirect_gpu_va == 0 || d.vertex_count > 0u) &&
-                               dr->ib_format == 0u && d.vertex_count > 0 &&
-                               (d.vertex_count <= 65536u || (cdv.ib_in_span != 0u && d.vertex_count <= 524288u))) {
-                        const uint64_t cpu_va = cdv.ib_cpu;
+                    } else if (cdv.ib_u8_widen && d.vertex_count <= 524288u) {
+                        const uint64_t cpu_va = cdv.ib_cpu_off;
                         if (cpu_va >= 0x100000ull && cpu_va < 0x4000000000ull) {
                             void* dst = nullptr;
                             uint64_t hva = 0;
                             if (vtx_ring.Allocate(static_cast<size_t>(d.vertex_count) * 2u, 16, &dst, &hva)) {
                                 auto* idx16 = static_cast<uint16_t*>(dst);
-                                const uint8_t* src8 = fastmem_base_ + cpu_va + dr->ib_first;
-                                for (uint32_t k = 0; k < d.vertex_count; ++k) idx16[k] = src8[k];
+                                if (cdv.ib_in_span) {
+                                    std::copy_n(fastmem_base_ + cpu_va, d.vertex_count, idx16);
+                                } else {
+                                    const auto done = visit_mapped(cdv.ib_gva, d.vertex_count,
+                                        [&](uint64_t offset, const uint8_t* src, uint64_t count) {
+                                            std::copy_n(src, count, idx16 + offset);
+                                        });
+                                    std::fill(idx16 + done, idx16 + d.vertex_count, 0);
+                                }
                                 dr->host_ib_off = hva - vtx_base;
                                 dr->ib_format = gpu::kIbWidenedFromU8;
                             }

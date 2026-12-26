@@ -30,8 +30,8 @@ struct GeometryPlan {
         uint32_t vb_bytes[16];
         uint16_t vb_sub_off[16];
         uint16_t vb_dedup_slot[16];
-        uint64_t ib_cpu;
-        uint64_t ib_cpu_off;
+        uint64_t ib_gva;     // First index after applying ib_first, before GPU VA translation.
+        uint64_t ib_cpu_off; // Only contiguous when ib_in_span is set.
         uint64_t mv;
         uint32_t ib_bytes;
         int32_t vb_vertex_bias;
@@ -146,7 +146,7 @@ struct GeometryPlan {
                     needs_ser = true;
                 }
             }
-            if (cdv.ib_bytes > 0 && cdv.ib_presnap == 0u) {
+            if (cdv.ib_bytes > 0 && cdv.ib_in_span != 0u && cdv.ib_presnap == 0u) {
                 uint16_t isl;
                 if (cdv.ib_cpu_off == last_ib_va) {
                     isl = last_ib_sl;
@@ -162,7 +162,7 @@ struct GeometryPlan {
                 if (isl == UINT16_MAX) needs_ser = true;
             } else {
                 cdv.ib_dedup_slot = UINT16_MAX;
-                if (cdv.ib_u8_widen != 0u || cdv.ib_presnap != 0u) needs_ser = true;
+                if (cdv.ib_bytes > 0u || cdv.ib_u8_widen != 0u || cdv.ib_presnap != 0u) needs_ser = true;
             }
             cdv.needs_serial = needs_ser ? 1u : 0u;
             if (needs_ser) serial.push_back(static_cast<uint32_t>(di));

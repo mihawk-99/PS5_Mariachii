@@ -200,6 +200,9 @@ void TestGeometryPlan() {
     draws[6].pipeline_id = 0;
     g->records[1].ib_cpu_off = 0x100080;
     g->records[1].ib_bytes = 32;
+    g->records[1].ib_in_span = 1;
+    g->records[4].ib_cpu_off = 0x200000;
+    g->records[4].ib_bytes = 32;
     g->Build(draws);
     CHECK(g->unique.size() == 4 && g->roots.size() == 2 && g->merged == 2, "geometry coverage");
     CHECK(g->serial == std::vector<uint32_t>({4, 5}), "split/unknown ranges need mapped fallback");
@@ -210,6 +213,7 @@ void TestGeometryPlan() {
           g->table[dup].parent_slot == root && g->table[dup].parent_off == 64, "VB parent");
     CHECK(g->records[1].ib_dedup_slot < g->kSlots &&
           g->table[g->records[1].ib_dedup_slot].parent_off == 128, "IB parent");
+    CHECK(g->records[4].ib_dedup_slot == UINT16_MAX, "split IB uses mapped fallback");
     // The epoch wraps to the first generation. A stale parent must not survive.
     g->epoch = UINT32_MAX;
     draws.resize(1);
