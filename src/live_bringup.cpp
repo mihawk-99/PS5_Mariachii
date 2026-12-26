@@ -148,6 +148,7 @@ bool RunLiveTitleBringUp(memory::GuestMemory& mem, const char* title_name, const
             if (end_va > max_code_va) max_code_va = end_va;
         }
     }
+    cpu::CompileClock compile_clock;
     auto jit = std::make_unique<cpu::A64Jit>();
     if (!jit->Init(mem.FastmemBase(), 1024ull * 1024 * 1024, max_code_va)) {
         platform::Log("bringup: FAIL | A64Jit::Init failed");
@@ -264,6 +265,14 @@ bool RunLiveTitleBringUp(memory::GuestMemory& mem, const char* title_name, const
     if (vk_ctx && vk_ctx->device) {
         if (recorder->Init(vk_ctx, pso_program_id)) {
             recorder->SetDebugState(debug_server->State());
+            if (ui_cfg && ui_cfg->compile_timeout_guard) {
+                // Allow one second of normal guest time for each blocking batch.
+                compile_clock.grace_cycles = sceKernelGetTscFrequency();
+                if (compile_clock.grace_cycles) {
+                    jit->SetCompileClock(&compile_clock);
+                    recorder->SetCompileClock(&compile_clock);
+                }
+            }
             if (ui_cfg) {
                 recorder->SetTextureDetail(ui_cfg->anisotropy_mode);
                 recorder->SetTextureVramBudgetMiB(ui_cfg->tex_cache_mib);

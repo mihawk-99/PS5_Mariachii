@@ -3446,9 +3446,65 @@ void A64Jit::SetGuestCounterHz(uint64_t hz) {
                       : (1ull << 32);
 }
 
+// Keep the timestamp between the two offset loads, as in EmitGuestTick.
+// A resumed renderer publishes the new offset before lifting the ceiling.
+uint64_t CompileClock::Read() const {
+    for (;;) {
+        const auto offset = excluded.load(std::memory_order_acquire);
+        _mm_lfence();
+        const uint64_t now = __rdtsc();
+        _mm_lfence();
+        const auto limit = ceiling.load(std::memory_order_acquire);
+        if (excluded.load(std::memory_order_acquire) == offset)
+            return std::min(now - offset, limit);
+    }
+}
+
+CompileClock::Wait::Wait(CompileClock* clock) : clock_(clock) {
+    if (clock_) clock_->ceiling.store(clock_->Read() + clock_->grace_cycles, std::memory_order_release);
+}
+
+CompileClock::Wait::~Wait() {
+    if (!clock_) return;
+    const auto limit = clock_->ceiling.load(std::memory_order_relaxed);
+    const uint64_t now = __rdtsc();
+    const auto offset = clock_->excluded.load(std::memory_order_relaxed);
+    if (now - offset > limit) clock_->excluded.store(now - limit, std::memory_order_release);
+    clock_->ceiling.store(UINT64_MAX, std::memory_order_release);
+}
+
 uint64_t A64Jit::CurrentGuestTick() const {
-    const uint64_t dt = __rdtsc() - cntpct_base_;
+    const uint64_t dt = (compile_clock_ ? compile_clock_->Read() : __rdtsc()) - cntpct_base_;
     return static_cast<uint64_t>((static_cast<unsigned __int128>(dt) * cntpct_mul_) >> 32);
+}
+
+static void EmitGuestTick(X64Emitter& e, const CompileClock* clock, uint32_t rt) {
+    if (clock) e.MovImm64(R8, reinterpret_cast<uintptr_t>(clock));
+    const auto retry = e.Size();
+    if (clock) {
+        e.Load64(R10, R8, offsetof(CompileClock, excluded));
+        e.Lfence();
+    }
+    e.Rdtsc();
+    if (clock) e.Lfence();
+    e.ShlImm(RDX, 32, true);
+    e.Or(RAX, RDX, true);
+    if (clock) {
+        e.Load64(RCX, R8, offsetof(CompileClock, ceiling));
+        e.CmpMem64(R10, R8, offsetof(CompileClock, excluded));
+        e.PatchRel8(e.JccRel8Placeholder(CC_NE), retry);
+        e.Sub(RAX, R10, true);
+        e.Cmp(RAX, RCX, true);
+        e.Cmovcc(CC_A, RAX, RCX, true);
+    }
+    e.Load64(RCX, R14, kOffCntBase);
+    e.Sub(RAX, RCX, true);
+    e.Load64(RCX, R14, kOffCntMul);
+    e.MulRax(RCX, true);
+    e.ShrImm(RAX, 32, true);
+    e.ShlImm(RDX, 32, true);
+    e.Or(RAX, RDX, true);
+    StoreGuestReg(e, rt, RAX, true);
 }
 
 void A64Jit::EmitTrampoline() {
@@ -4990,17 +5046,7 @@ void* A64Jit::CompileRegion(uint64_t entry_pc, size_t bytes_per_insn) {
                 continue;
             }
             if (svc_num == 0x1eu) {
-                e.Rdtsc();
-                e.ShlImm(RDX, 32, true);
-                e.Or(RAX, RDX, true);
-                e.Load64(RCX, R14, kOffCntBase);
-                e.Sub(RAX, RCX, true);
-                e.Load64(RCX, R14, kOffCntMul);
-                e.MulRax(RCX, true);
-                e.ShrImm(RAX, 32, true);
-                e.ShlImm(RDX, 32, true);
-                e.Or(RAX, RDX, true);
-                StoreGuestReg(e, 0u, RAX, true);
+                EmitGuestTick(e, compile_clock_, 0u);
                 continue;
             }
             if (fast_svc_stub_ != nullptr && fast_svc_fn_.load(std::memory_order_acquire) != nullptr &&
@@ -5033,17 +5079,7 @@ void* A64Jit::CompileRegion(uint64_t entry_pc, size_t bytes_per_insn) {
             const uint32_t rt = insn & 31u;
             const uint32_t sysreg = (insn >> 5) & 0xFFFFu;
             if (sysreg == 0xDF02u || sysreg == 0xDF01u) { // CNTVCT_EL0 / CNTPCT_EL0
-                e.Rdtsc();
-                e.ShlImm(RDX, 32, true);
-                e.Or(RAX, RDX, true);
-                e.Load64(RCX, R14, kOffCntBase);
-                e.Sub(RAX, RCX, true);
-                e.Load64(RCX, R14, kOffCntMul);
-                e.MulRax(RCX, true);
-                e.ShrImm(RAX, 32, true);
-                e.ShlImm(RDX, 32, true);
-                e.Or(RAX, RDX, true);
-                StoreGuestReg(e, rt, RAX, true);
+                EmitGuestTick(e, compile_clock_, rt);
                 continue;
             }
             if (sysreg == 0xDF00u) { e.MovImm64(RAX, guest_counter_hz_); StoreGuestReg(e, rt, RAX, true); continue; }

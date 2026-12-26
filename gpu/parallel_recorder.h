@@ -29,6 +29,9 @@
 namespace mariachii::ui {
 class PerfOverlay;
 }
+namespace mariachii::cpu {
+struct CompileClock;
+}
 
 #include <algorithm>
 #include <deque>
@@ -499,6 +502,7 @@ public:
 #endif
     void SetFrameGenManager(FrameGenManager* fg) { framegen_ = fg; }
     void SetDebugState(DebugControlState* dbg) { dbg_state_ = dbg; }
+    void SetCompileClock(cpu::CompileClock* clock) { compile_clock_ = clock; }
     using PresentPaceFn = void (*)(uint64_t target_tick, void* user);
     using PresentDoneFn = void (*)(uint64_t pres_seq, uint64_t done_ns, double present_ms, void* user);
     void SetPresentPaceHook(PresentPaceFn fn, void* user) {
@@ -3492,6 +3496,7 @@ private:
 #endif
     FrameGenManager* framegen_ = nullptr;
     DebugControlState* dbg_state_ = nullptr;
+    cpu::CompileClock* compile_clock_ = nullptr;
     std::vector<PassImageEntry> all_pass_images_;
     CaptureReads* capture_reads_ = nullptr;
     std::vector<struct MframeProbe>* frame_probes_ = nullptr;

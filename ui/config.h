@@ -91,6 +91,7 @@ struct MariachiiConfig {
 
     // Graphics & Display
     bool vsync_locked_60 = true;
+    bool compile_timeout_guard = false;
     FrameGenMode frame_gen_mode = FrameGenMode::MihawkGen; // Default: built-in adaptive MihawkGen
     uint32_t frame_gen_target_fps = 120;                   // Pure adaptive target FPS (60/75/90/120/144)
     uint32_t tex_cache_mib = 2750;     // 2500 (Base PS5), 2750 (PS5 Pro), 3000 (High)

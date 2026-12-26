@@ -45,3 +45,9 @@ Instead of dynarmic's single-tier 2–4 instruction basic-block translator:
 - **Direct fastmem:** Guest loads/stores emit a single `mov reg, [r13 + guest_reg]` (exact IEEE-754 and memory ordering preserved). Faults on unmapped/GPU-tracked pages recover via a compact side table mapping `rip -> (guest_pc, register_map)` and re-emit that single instruction through the plain page table (`r14`).
 - **Inline `CNTPCT_EL0`:** Emits inline `rdtsc` + fixed-point scale (PS5 Pro TSC is invariant) — zero JIT exits for guest timer reads.
 - **Inline exclusives (`LDXR`/`STXR`):** Executed inline via `cmpxchg` / `cmpxchg16b` (`-mcx16`) through fastmem or the plain page table, never falling back to a global monitor mutex.
+
+### Guest time during pipeline compilation
+
+Set `compile_timeout_guard=1` under `[Graphics]` in the active player's `config.ini` to limit how much a blocking pipeline batch advances the guest counter. The default is `0`.
+
+Each blocking batch counts up to one second. The JIT counter instructions and GetSystemTick share the same adjustment. The real wait still occurs. Audio, wall clocks and host deadlines continue to advance, so software comparing different clocks can observe a discrepancy.

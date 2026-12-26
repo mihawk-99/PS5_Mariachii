@@ -16,6 +16,23 @@
 
 namespace mariachii::cpu {
 
+// One render-thread writer, shared by all guest cores. Host timers keep running.
+struct CompileClock {
+    std::atomic<uint64_t> excluded{0};
+    std::atomic<uint64_t> ceiling{UINT64_MAX};
+    uint64_t grace_cycles = 0;
+
+    uint64_t Read() const;
+    struct Wait {
+        explicit Wait(CompileClock* clock);
+        ~Wait();
+        Wait(const Wait&) = delete;
+        Wait& operator=(const Wait&) = delete;
+    private:
+        CompileClock* clock_;
+    };
+};
+
 struct JitStats {
     uint64_t compiles = 0;
     uint64_t cache_hits = 0;
@@ -45,6 +62,8 @@ public:
     // Must be called before InitState / compiling blocks.
     void SetGuestCounterHz(uint64_t hz);
     uint64_t GuestCounterHz() const { return guest_counter_hz_; }
+    // Set before translating the first block. The clock must outlive the JIT.
+    void SetCompileClock(CompileClock* clock) { compile_clock_ = clock; }
 
     // Attaches an 8 MiB 4 KiB-page dirty byte table marked on every A64 JIT guest store.
     // Must be called before compiling blocks / InitState.
@@ -218,6 +237,7 @@ private:
     uint64_t guest_counter_hz_ = kSwitch2CounterHz;
     uint64_t cntpct_mul_ = 0;
     uint64_t cntpct_base_ = 0;
+    CompileClock* compile_clock_ = nullptr;
 
     pthread_mutex_t compile_mutex_ = PTHREAD_MUTEX_INITIALIZER;
     struct PendingBranchPatch {
