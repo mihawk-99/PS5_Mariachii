@@ -243,34 +243,36 @@ void IpcHle::PrepareVertices(uint32_t begin, uint32_t end, uint32_t wid, void* u
         uint64_t mv = static_cast<uint64_t>(d.first_vertex) + d.vertex_count;
         uint32_t ib_mn = UINT32_MAX;
         bool ib_has_minmax = false;
+        uint64_t ib_gva = 0;
         uint64_t ib_cpu = 0;
-        uint64_t ib_cpu_off = 0;
         uint32_t ib_bytes = 0;
         bool ib_in_span = false;
         if (dr.indexed && dr.ib_gpu_va != 0) {
+            const uint32_t ib_esz = (dr.ib_format == 2u) ? 4u : ((dr.ib_format == 0u) ? 1u : 2u);
+            // The first index can be in a different mapping from the buffer base.
+            ib_gva = dr.ib_gpu_va + static_cast<uint64_t>(dr.ib_first) * ib_esz;
+            const uint64_t ib_size = static_cast<uint64_t>(d.vertex_count) * ib_esz;
             uint64_t m = 0;
-            if (dr.ib_gpu_va >= last_ib_span_gva && dr.ib_gpu_va < last_ib_span_end) {
-                const uint64_t delta = dr.ib_gpu_va - last_ib_span_gva;
+            if (ib_gva >= last_ib_span_gva && ib_gva < last_ib_span_end) {
+                const uint64_t delta = ib_gva - last_ib_span_gva;
                 m = last_ib_span_cpu + delta;
-                dummy_c = last_ib_span_end - dr.ib_gpu_va;
+                dummy_c = last_ib_span_end - ib_gva;
             } else {
-                m = ctx->ipc->TranslateGpuVaSpanTS(dr.ib_gpu_va, &dummy_c, tlb_lane);
+                m = ctx->ipc->TranslateGpuVaSpanTS(ib_gva, &dummy_c, tlb_lane);
                 if (m >= 0x100000ull && m < 0x4000000000ull && dummy_c > 0) {
-                    last_ib_span_gva = dr.ib_gpu_va;
-                    last_ib_span_end = dr.ib_gpu_va + dummy_c;
+                    last_ib_span_gva = ib_gva;
+                    last_ib_span_end = ib_gva + dummy_c;
                     last_ib_span_cpu = m;
                 }
             }
             ib_cpu = m;
-            const uint32_t ib_esz = (dr.ib_format == 2u) ? 4u : ((dr.ib_format == 0u) ? 1u : 2u);
-            const uint64_t ib_end_bytes = (static_cast<uint64_t>(dr.ib_first) + d.vertex_count) * ib_esz;
-            ib_in_span = (m != 0 && ib_end_bytes <= dummy_c);
-            if (d.vertex_count > 0 &&
-                (d.vertex_count <= 65536u || (ib_in_span && d.vertex_count <= 2097152u)) &&
-                ib_cpu >= 0x100000ull && ib_end_bytes <= 0x4000000000ull &&
-                ib_cpu <= 0x4000000000ull - ib_end_bytes) {
-                const auto cpu = ib_cpu + static_cast<uint64_t>(dr.ib_first) * ib_esz;
-                const gpu::IndexBounds* bounds;
+            ib_in_span = m >= 0x100000ull && m < 0x4000000000ull &&
+                         ib_size <= std::min<uint64_t>(dummy_c, 0x4000000000ull - m);
+            if (d.vertex_count > 0 && d.vertex_count <= 2097152u &&
+                ib_cpu >= 0x100000ull && ib_cpu < 0x4000000000ull) {
+                const auto cpu = ib_cpu;
+                gpu::IndexBounds split_bounds{};
+                const gpu::IndexBounds* bounds = nullptr;
                 if constexpr (Early) {
                     if (!ib_in_span) continue;
                     const auto id = plan.index_plan.Append(cpu, d.vertex_count, ib_esz);
@@ -278,10 +280,10 @@ void IpcHle::PrepareVertices(uint32_t begin, uint32_t end, uint32_t wid, void* u
                     candidate.index = id;
                     bounds = &plan.index_plan.slots[id].bounds;
                     if (!bounds->frame) continue;
-                } else if (range && range->bounds.Matches(cpu, d.vertex_count, ib_esz)) {
+                } else if (ib_in_span && range && range->bounds.Matches(cpu, d.vertex_count, ib_esz)) {
                     bounds = &range->bounds;
-                } else {
-                    // Unpublished tail, a fragmented mapping or a full plan.
+                } else if (ib_in_span) {
+                    // Unpublished tail or a full plan.
                     auto& cache = ib_cache[gpu::IndexBounds::Hash(cpu, d.vertex_count, ib_esz) >> 22];
                     auto clean = [&](uint64_t addr, uint64_t bytes) {
                         auto* rec = ctx->ipc->recorder_;
@@ -292,44 +294,50 @@ void IpcHle::PrepareVertices(uint32_t begin, uint32_t end, uint32_t wid, void* u
                     auto& stats = ctx->counts[w];
                     (reused ? stats.reused : stats.scanned) += static_cast<uint64_t>(d.vertex_count) * ib_esz;
                     bounds = &cache;
-                }
-                const uint32_t mn = bounds->minimum, mx = bounds->maximum;
-                if (mn <= mx) {
-                    ib_mn = mn;
-                    ib_has_minmax = true;
-                }
-                const uint64_t bv = dr.base_vertex > 0 ? static_cast<uint64_t>(dr.base_vertex) : 0ull;
-                mv = bv + static_cast<uint64_t>(mx) + 1ull;
-            }
-            if (dr.ib_format != 0u && ib_cpu >= 0x100000ull && ib_cpu < 0x4000000000ull) {
-                const uint32_t isz = (dr.ib_format == 2u) ? 4u : 2u;
-                if (dr.indirect_gpu_va != 0) {
-                    // Indirect IBs are resolved directly in ResolveDrawTextures (ssbo_pool_ alias or
-                    // persistent block-coalesced SSBO upload using the GPU-written indirect command).
-                    // Skipping vtx_ring_ upload here avoids 90+ MiB/frame of redundant overlapping slices.
-                    ib_cpu_off = 0;
-                    ib_bytes = 0;
-                } else if (d.vertex_count > 0u) {
-                    uint64_t ib = static_cast<uint64_t>(d.vertex_count) * isz;
-                    const uint64_t ib_cap = ib_in_span ? (8ull * 1024ull * 1024ull) : 262144ull;
-                    if (ib > ib_cap) {
-                        static std::atomic<uint32_t> s_ib_clamp_log{0};
-                        if (!Early && s_ib_clamp_log.fetch_add(1, std::memory_order_relaxed) < 8u) {
-                            platform::Log("vtx_ring: IB clamped %llu -> %llu (vcnt=%u fmt=%u span=%llu)",
-                                          static_cast<unsigned long long>(ib),
-                                          static_cast<unsigned long long>(ib_cap),
-                                          d.vertex_count, dr.ib_format,
-                                          static_cast<unsigned long long>(dummy_c));
-                        }
-                        ib = ib_cap;
+                } else {
+                    auto translate = [&](uint64_t gva, uint64_t* span) -> const uint8_t* {
+                        const auto address = ctx->ipc->TranslateGpuVaSpanTS(gva, span, tlb_lane);
+                        if (address < 0x100000ull || address >= 0x4000000000ull) return nullptr;
+                        *span = std::min<uint64_t>(*span, 0x4000000000ull - address);
+                        return ctx->fastmem + address;
+                    };
+                    const bool scanned = ib_esz == 1u ? split_bounds.ScanMapped<uint8_t>(ib_gva, d.vertex_count, translate)
+                        : ib_esz == 2u ? split_bounds.ScanMapped<uint16_t>(ib_gva, d.vertex_count, translate)
+                                       : split_bounds.ScanMapped<uint32_t>(ib_gva, d.vertex_count, translate);
+                    if (scanned) {
+                        ctx->counts[w].scanned += ib_size;
+                        bounds = &split_bounds;
                     }
-                    ib_cpu_off = ib_cpu + static_cast<uint64_t>(dr.ib_first) * isz;
-                    ib_bytes = static_cast<uint32_t>(ib);
                 }
+                if (bounds) {
+                    const uint32_t mn = bounds->minimum, mx = bounds->maximum;
+                    if (mn <= mx) {
+                        ib_mn = mn;
+                        ib_has_minmax = true;
+                    }
+                    const uint64_t bv = dr.base_vertex > 0 ? static_cast<uint64_t>(dr.base_vertex) : 0ull;
+                    mv = bv + static_cast<uint64_t>(mx) + 1ull;
+                }
+            }
+            // Indirect IBs are resolved directly in ResolveDrawTextures. Both direct
+            // upload paths can now cover the same range, even across GMMU mappings.
+            if (dr.ib_format != 0u && !dr.indirect_gpu_va && ib_cpu >= 0x100000ull && ib_cpu < 0x4000000000ull) {
+                constexpr uint64_t ib_cap = 8ull * 1024ull * 1024ull;
+                if (ib_size > ib_cap) {
+                    static std::atomic<uint32_t> s_ib_clamp_log{0};
+                    if (!Early && s_ib_clamp_log.fetch_add(1, std::memory_order_relaxed) < 8u) {
+                        platform::Log("vtx_ring: IB clamped %llu -> %llu (vcnt=%u fmt=%u span=%llu)",
+                                      static_cast<unsigned long long>(ib_size),
+                                      static_cast<unsigned long long>(ib_cap),
+                                      d.vertex_count, dr.ib_format,
+                                      static_cast<unsigned long long>(dummy_c));
+                    }
+                }
+                ib_bytes = static_cast<uint32_t>(std::min(ib_size, ib_cap));
             }
         }
-        ctx->out[di].ib_cpu = ib_cpu;
-        ctx->out[di].ib_cpu_off = ib_cpu_off;
+        ctx->out[di].ib_gva = ib_gva;
+        ctx->out[di].ib_cpu_off = ib_cpu;
         ctx->out[di].ib_bytes = ib_bytes;
         ctx->out[di].ib_in_span = ib_in_span ? 1u : 0u;
         ctx->out[di].ib_u8_widen =

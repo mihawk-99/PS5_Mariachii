@@ -58,6 +58,13 @@ struct IndexBounds {
             return true;
         }
         uint32_t lo = UINT32_MAX, hi = 0;
+        Scan<T>(data, n, lo, hi);
+        *this = {cpu, seq, epoch, n, sizeof(T), lo, hi, a, b, c};
+        return false;
+    }
+
+    template<class T>
+    static void Scan(const uint8_t* data, uint32_t n, uint32_t& lo, uint32_t& hi) {
         uint32_t i = 0;
 #ifdef __AVX2__
         if constexpr (sizeof(T) == 2) {
@@ -106,8 +113,42 @@ struct IndexBounds {
             lo = std::min(lo, v);
             hi = std::max(hi, v);
         }
-        *this = {cpu, seq, epoch, n, sizeof(T), lo, hi, a, b, c};
-        return false;
+    }
+
+    template<class T, class Translate>
+    bool ScanMapped(uint64_t address, uint32_t count, Translate translate) {
+        uint32_t lo = UINT32_MAX;
+        uint32_t hi = 0;
+        uint64_t remaining = static_cast<uint64_t>(count) * sizeof(T);
+        if (!count || address > UINT64_MAX - remaining) return false;
+        uint8_t partial[sizeof(T)];
+        size_t filled = 0;
+        while (remaining > 0) {
+            uint64_t span = 0;
+            const uint8_t* data = translate(address, &span);
+            if (!data || span == 0) return false;
+            size_t bytes = static_cast<size_t>(std::min(span, remaining));
+            address += bytes;
+            remaining -= bytes;
+            if (filled > 0) {
+                const size_t take = std::min(sizeof(T) - filled, bytes);
+                std::memcpy(partial + filled, data, take);
+                filled += take;
+                data += take;
+                bytes -= take;
+                if (filled < sizeof(T)) continue;
+                Scan<T>(partial, 1, lo, hi);
+            }
+            const auto words = static_cast<uint32_t>(bytes / sizeof(T));
+            Scan<T>(data, words, lo, hi);
+            filled = bytes % sizeof(T);
+            if (filled > 0) std::memcpy(partial, data + words * sizeof(T), filled);
+        }
+        // A fragmented range cannot be reused under the first CPU mapping's key.
+        *this = {};
+        minimum = lo;
+        maximum = hi;
+        return true;
     }
 };
 

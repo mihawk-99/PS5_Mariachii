@@ -96,6 +96,36 @@ static bool SharedRanges() {
     return true;
 }
 
+static bool SplitMapping() {
+    // The second U16 straddles the boundary. The last index is on a different CPU page.
+    constexpr uint64_t gpu_va = 0x200ffd;
+    const uint8_t head[]{0x04, 0x00, 0x34};
+    const uint8_t tail[]{0x12, 0xff, 0xff, 0x01, 0x00};
+    auto translate = [&](uint64_t va, uint64_t* span) -> const uint8_t* {
+        if (va == gpu_va) {
+            *span = sizeof(head);
+            return head;
+        }
+        if (va == gpu_va + sizeof(head)) {
+            *span = sizeof(tail);
+            return tail;
+        }
+        return nullptr;
+    };
+    IndexBounds bounds{};
+    CHECK(bounds.ScanMapped<uint16_t>(gpu_va, 4, translate));
+    CHECK(bounds.minimum == 1 && bounds.maximum == 0x1234);
+    CHECK(!bounds.ScanMapped<uint16_t>(gpu_va, 5, translate));
+    CHECK(bounds.minimum == 1 && bounds.maximum == 0x1234);
+    CHECK(bounds.ScanMapped<uint32_t>(gpu_va, 2, translate));
+    CHECK(bounds.minimum == 0x0001ffff && bounds.maximum == 0x12340004);
+    CHECK(bounds.ScanMapped<uint8_t>(gpu_va, 8, translate));
+    CHECK(bounds.minimum == 0 && bounds.maximum == 255);
+    CHECK(!bounds.ScanMapped<uint32_t>(UINT64_MAX - 1, 1, translate));
+    CHECK(!bounds.ScanMapped<uint16_t>(gpu_va, 0, translate));
+    return true;
+}
+
 // The captured host ring contains the exact bytes consumed by direct indexed
 // draws. Use those bytes as an independent oracle for both cold and hot plans.
 static bool Capture(const char* path) {
@@ -144,6 +174,17 @@ static bool Capture(const char* path) {
                 if (n < minimum) minimum = n;
                 if (n > maximum) maximum = n;
             }
+            // Replay the same draw with the first index crossing two mappings.
+            const uint8_t first = data[0];
+            auto split = [&](uint64_t va, uint64_t* span) -> const uint8_t* {
+                if (va < offset || va - offset >= size) return nullptr;
+                *span = va == offset ? 1u : size - (va - offset);
+                return va == offset ? &first : data + (va - offset);
+            };
+            IndexBounds mapped{};
+            CHECK(width == 4 ? mapped.ScanMapped<uint32_t>(offset, d.vertex_count, split)
+                             : mapped.ScanMapped<uint16_t>(offset, d.vertex_count, split));
+            CHECK(mapped.minimum == minimum && mapped.maximum == maximum);
             bytes += size;
             refs.push_back({data, minimum, maximum, id});
         }
@@ -202,7 +243,7 @@ static bool ExerciseWide() {
 int main(int argc, char** argv) {
     if (!Exercise<uint8_t>() || !Exercise<uint16_t>() || !Exercise<uint32_t>() ||
         !ExerciseWide<uint8_t>() || !ExerciseWide<uint16_t>() || !ExerciseWide<uint32_t>() ||
-        !SharedRanges()) return 1;
+        !SharedRanges() || !SplitMapping()) return 1;
     for (int i = 1; i < argc; ++i) if (!Capture(argv[i])) return 1;
     return 0;
 }
