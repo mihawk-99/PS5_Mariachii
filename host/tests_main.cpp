@@ -937,6 +937,59 @@ void TestTegraSwizzle() {
     std::printf("  PASS (%u block-linear + subrect + aligned + 3D cases)\n", cases + 1u);
 }
 
+void TestEmptySelections() {
+    using B = shader::SpirvBuilder;
+    for (unsigned variant = 0; variant < 4; ++variant) {
+        B b;
+        const auto v = b.TypeVoid(), u = b.TypeInt(32, 0), cond = b.ConstTrue(b.TypeBool());
+        const auto x = b.ConstU32(u, 101), y = b.ConstU32(u, 202);
+        uint32_t entry = 0;
+        const auto fn = b.BeginMain(v, b.TypeFunction(v), &entry);
+        b.SetEntryPoint(B::ExecGLCompute, fn, "main", {});
+        b.SetLocalSize(fn, 1, 1, 1);
+        const auto arm = b.AllocId(), merge = b.AllocId();
+        b.EmitSelectionMerge(merge);
+        b.EmitBranchConditional(cond, variant & 1 ? merge : arm, variant & 1 ? arm : merge);
+        b.EmitLabel(arm);
+        b.EmitBranch(merge);
+        b.EmitLabel(merge);
+        const auto first = variant & 2 ? b.EmitPhi2(u, x, arm, y, entry)
+                                       : b.EmitPhi2(u, y, entry, x, arm);
+        const auto second = b.AllocId(), join = b.AllocId();
+        b.EmitSelectionMerge(join);
+        b.EmitBranchConditional(cond, second, join);
+        b.EmitLabel(second);
+        b.EmitBranch(join);
+        b.EmitLabel(join);
+        const auto val = b.EmitPhi2(u, x, second, first, merge);
+
+        // A nonempty arm cannot be speculated. Its merge must refer to the
+        // surviving label even when two earlier merge labels disappeared.
+        const auto live = b.AllocId(), end = b.AllocId();
+        b.EmitSelectionMerge(end);
+        b.EmitBranchConditional(cond, live, end);
+        b.EmitLabel(live);
+        const auto z = b.EmitSelect(u, cond, x, val);
+        b.EmitBranch(end);
+        b.EmitLabel(end);
+        b.EmitPhi2(u, val, join, z, live);
+        b.EndMain();
+        auto input = b.Finalize();
+        const auto out = shader::FoldEmptySelections(input);
+        std::string err;
+        CHECK(ValidateSpirv(input, &err), "invalid selection fixture: %s", err.c_str());
+        CHECK(out.size() + 28 == input.size(), "expected exactly two folded selections");
+        CHECK(ValidateSpirv(out, &err), "invalid folded shader: %s", err.c_str());
+        const std::array<uint32_t, 6> select{(6u << 16) | B::OpSelect, u, first, cond,
+                                              variant & 1 ? y : x, variant & 1 ? x : y};
+        CHECK(std::search(out.begin(), out.end(), select.begin(), select.end()) != out.end(),
+              "select operands must follow the actual incoming edges");
+        CHECK(shader::FoldEmptySelections(out).empty(), "nonempty arm must stay conditional");
+        input.back() = 0;
+        CHECK(shader::FoldEmptySelections(input).empty(), "reject malformed instruction lengths");
+    }
+}
+
 void TestSpirvBuilderValidation() {
     std::printf("[TEST] SpirvBuilder + SPIRV-Tools validation...\n");
     shader::SpirvBuilder b;
@@ -5335,6 +5388,7 @@ int main(int argc, char** argv) {
     TestUnifiedMemoryAndGovernor();
     TestMframeRoundTrip();
     TestGeometryPackPreservesPatchVariables();
+    TestEmptySelections();
     TestSpirvBuilderValidation();
     TestNupArchiveAndRomFs();
     TestPhase2ShaderRecompilerPorts();

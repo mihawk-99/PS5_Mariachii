@@ -554,6 +554,8 @@ bool VkContext::Init(bool enable_wsi_swapchain) {
     vk13_feat.synchronization2 = VK_TRUE;
     vk13_feat.shaderDemoteToHelperInvocation = avail_vk13.shaderDemoteToHelperInvocation;
     vk13_feat.maintenance4 = avail_vk13.maintenance4;
+    vk13_feat.pipelineCreationCacheControl = avail_vk13.pipelineCreationCacheControl;
+    has_pipeline_cache_control = vk13_feat.pipelineCreationCacheControl == VK_TRUE;
     vk13_feat.subgroupSizeControl = avail_vk13.subgroupSizeControl;
     vk13_feat.computeFullSubgroups = avail_vk13.computeFullSubgroups;
     has_subgroup_size_control = (avail_vk13.subgroupSizeControl == VK_TRUE) &&

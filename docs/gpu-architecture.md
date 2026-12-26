@@ -61,6 +61,12 @@ The timeline separates renderer queue delay, geometry planning, its intersection
 
 ---
 
+## Large compute pipelines
+
+For compute modules of at least 256 KiB, the compiler folds empty conditional arms with a single unsigned 32-bit phi into a select. With pipeline cache control, it checks for the original optimized pipeline before rewriting the module.
+
+Set `fast_compute_compile=1` under `[Graphics]` in the active player's `config.ini` to request reduced optimization on a cache miss. This requires pipeline cache control. Cached optimized variants take priority. Reduced optimization can shorten compilation and increase GPU execution time. Set the option back to `0` (the default) to request normal optimization.
+
 ## Hard Correctness Invariants
 
 1. **In-place uniform overwrites:** Games overwrite UBO memory between draws before the host GPU runs Draw 1. Stage 1 snapshots dirty UBOs into the per-frame half of `ubo_ring_` (`100 MiB` total = `50 MiB`/frame) at draw-parse time.

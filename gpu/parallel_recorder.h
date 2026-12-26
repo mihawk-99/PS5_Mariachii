@@ -429,6 +429,7 @@ public:
     void DrainCompletedBgAco();
     uint32_t InvalidateShaderByVa(uint64_t gpu_va);
     void SetBgAsyncAcoEnabled(bool enabled);
+    void SetFastComputeCompile(bool enabled) { pipe_cache_.SetFastComputeCompile(enabled); }
     size_t BgAcoPendingCount() const;
 
     VkFormat ResolvePassRtFormat(const PassBatch& pass, uint32_t rt_idx, bool is_swapchain) const;

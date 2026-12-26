@@ -172,6 +172,7 @@ struct VkContext {
     PFN_vkCmdSetPrimitiveTopology CmdSetPrimitiveTopology = nullptr;
     PFN_vkCmdSetPrimitiveRestartEnable CmdSetPrimitiveRestartEnable = nullptr;
     PFN_vkCmdSetRasterizerDiscardEnable CmdSetRasterizerDiscardEnable = nullptr;
+    bool has_pipeline_cache_control = false;
     bool has_vk13_dyn_state = false;
     // VK_EXT_extended_dynamic_state3 (eliminates blend/write-mask/depth-clamp/A2C PSO permutations)
     PFN_vkCmdSetColorBlendEnableEXT CmdSetColorBlendEnableEXT = nullptr;

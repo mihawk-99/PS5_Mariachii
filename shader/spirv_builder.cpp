@@ -328,4 +328,84 @@ std::vector<uint32_t> SpirvBuilder::Finalize() const {
     return out;
 }
 
+// Some predicated moves become thousands of consecutive empty selections.
+// Only fold a direct edge and a single empty arm feeding one integer Phi.
+// Neither arm evaluates an instruction, so both values already dominate the
+// branch. Leave the input (and thus the disk cache and guest keys) intact.
+std::vector<uint32_t> FoldEmptySelections(const std::vector<uint32_t>& words) {
+    using Op = SpirvBuilder;
+    if (words.size() < 5 || words[0] != 0x07230203u || !words[3] || words[3] > (1u << 20))
+        return {};
+    const uint32_t bound = words[3];
+    std::vector<uint32_t> refs(bound);
+    uint32_t u32 = 0;
+    for (size_t i = 5; i < words.size();) {
+        const size_t n = words[i] >> 16;
+        const auto op = static_cast<uint16_t>(words[i]);
+        if (!n || n > words.size() - i) return {};
+        if (op == Op::OpTypeInt && n == 4 && words[i + 2] == 32 && !words[i + 3])
+            u32 = words[i + 1];
+        // Count references conservatively, including debug names and decorations.
+        // Constants often have literal values equal to label IDs. Phi parents
+        // are remapped separately once the surviving labels are known.
+        if (op != Op::OpLabel && op != Op::OpPhi && op != Op::OpConstant) {
+            for (size_t j = i + 1; j < i + n; ++j)
+                if (words[j] < bound) ++refs[words[j]];
+        }
+        i += n;
+    }
+    if (!u32) return {};
+
+    std::vector<uint32_t> out, parent;
+    uint32_t block = 0;
+    size_t copy_from = 0;
+    constexpr auto inst = [](uint16_t opcode, uint32_t count) { return (count << 16) | opcode; };
+    constexpr size_t length = 3 + 4 + 2 + 2 + 2 + 7;
+    for (size_t cursor = 5; cursor < words.size();) {
+        const size_t start = cursor;
+        const auto* selection = words.data() + start;
+        cursor += selection[0] >> 16;
+        if (selection[0] == inst(Op::OpLabel, 2)) block = selection[1];
+        if (selection[0] != inst(Op::OpSelectionMerge, 3) || selection[2] ||
+            words.size() - start <= length) continue;
+
+        const auto* branch = selection + 3;
+        const auto* arm = branch + 4;
+        const auto* merge = arm + 4;
+        const auto* phi = merge + 2;
+        if (branch[0] != inst(Op::OpBranchConditional, 4) ||
+            arm[0] != inst(Op::OpLabel, 2) || arm[2] != inst(Op::OpBranch, 2) ||
+            merge[0] != inst(Op::OpLabel, 2) || phi[0] != inst(Op::OpPhi, 7) || phi[1] != u32)
+            continue;
+        const uint16_t next = static_cast<uint16_t>(selection[length]);
+        if (next == Op::OpPhi || next == 8u /* OpLine */ || next == 317u /* OpNoLine */) continue;
+        const uint32_t via = arm[1], join = merge[1];
+        if (!block || block >= bound || !via || via >= bound || !join || join >= bound ||
+            refs[via] != 1 || refs[join] != 3 || selection[1] != join || arm[3] != join) continue;
+        if (!((branch[2] == via && branch[3] == join) || (branch[2] == join && branch[3] == via))) continue;
+        if (!((phi[4] == block && phi[6] == via) || (phi[4] == via && phi[6] == block))) continue;
+
+        if (out.empty()) {
+            out.reserve(words.size());
+            parent.resize(bound);
+        }
+        out.insert(out.end(), words.data() + copy_from, selection);
+        const bool first_true = (branch[2] == via) == (phi[4] == via);
+        out.insert(out.end(), {inst(Op::OpSelect, 6), u32, phi[2], branch[1],
+                               first_true ? phi[3] : phi[5], first_true ? phi[5] : phi[3]});
+        parent[join] = parent[block] ? parent[block] : block;
+        block = join;
+        cursor = copy_from = start + length;
+    }
+    if (out.empty()) return {};
+    out.insert(out.end(), words.data() + copy_from, words.data() + words.size());
+    for (size_t i = 5; i < out.size(); i += out[i] >> 16) {
+        if (static_cast<uint16_t>(out[i]) != Op::OpPhi) continue;
+        for (size_t j = i + 4; j < i + (out[i] >> 16); j += 2) {
+            if (out[j] < bound && parent[out[j]]) out[j] = parent[out[j]];
+        }
+    }
+    return out;
+}
+
 } // namespace mariachii::shader

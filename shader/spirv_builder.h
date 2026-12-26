@@ -202,4 +202,7 @@ private:
     std::vector<uint32_t> func_body_;
 };
 
+// Returns an empty vector when no safe rewrite applies.
+std::vector<uint32_t> FoldEmptySelections(const std::vector<uint32_t>& words);
+
 } // namespace mariachii::shader

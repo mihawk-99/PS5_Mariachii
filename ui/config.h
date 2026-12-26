@@ -94,6 +94,7 @@ struct MariachiiConfig {
     FrameGenMode frame_gen_mode = FrameGenMode::MihawkGen; // Default: built-in adaptive MihawkGen
     uint32_t frame_gen_target_fps = 120;                   // Pure adaptive target FPS (60/75/90/120/144)
     uint32_t tex_cache_mib = 2750;     // 2500 (Base PS5), 2750 (PS5 Pro), 3000 (High)
+    bool fast_compute_compile = false;
     uint32_t anisotropy_mode = 0;      // 0=Auto, 1=4x, 2=8x, 3=16x
     bool shader_disk_cache = true;
 
