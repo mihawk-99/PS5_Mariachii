@@ -291,19 +291,19 @@ void ImageRegistry::Finalize() {
     for (auto& e : entries_) {
         if (e.end_va > running_max) running_max = e.end_va;
         e.prefix_max_end = running_max;
-        BloomAdd(va_bloom_, e.gpu_va);
+        BloomInsert(va_bloom_, e.gpu_va);
         if (e.cpu_va >= 0x100000ull) {
-            BloomAdd(cpu_va_bloom_, e.cpu_va);
+            BloomInsert(cpu_va_bloom_, e.cpu_va);
             has_cpu_va_ = true;
         }
         if (e.kind == SurfaceKind::Vol) {
             if (e.tex_type == 8u && e.array_layers == 12u) {
-                BloomAdd(va_bloom_, e.gpu_va + 0x84000ull);
+                BloomInsert(va_bloom_, e.gpu_va + 0x84000ull);
             }
             if (e.mip_levels > 1u && e.mip_view_mask != 0u) {
                 for (uint32_t m = 1u; m < e.mip_levels && m < 8u; ++m) {
                     if (e.mip_offsets[m] != 0u && ((e.mip_view_mask >> m) & 1u) != 0u) {
-                        BloomAdd(va_bloom_, e.gpu_va + e.mip_offsets[m]);
+                        BloomInsert(va_bloom_, e.gpu_va + e.mip_offsets[m]);
                     }
                 }
             }
@@ -315,7 +315,7 @@ void ImageRegistry::Finalize() {
 SurfaceMatch ImageRegistry::Find(const SurfaceQuery& q) const {
     SurfaceMatch out{};
     if (entries_.empty() || q.gpu_va < min_va_ || q.gpu_va >= max_end_) return out;
-    if (!BloomTest(va_bloom_, q.gpu_va)) return out;
+    if (!BloomMayContain(va_bloom_, q.gpu_va)) return out;
 
     // Binary search first entry with prefix_max_end > q.gpu_va (all earlier entries end <= q.gpu_va).
     size_t lo = 0u, hi = entries_.size();
@@ -634,7 +634,7 @@ SurfaceMatch ImageRegistry::Find(const SurfaceQuery& q) const {
 
 SurfaceMatch ImageRegistry::FindByCpuVa(uint64_t cpu_va, const SurfaceQuery& q) const {
     SurfaceMatch out{};
-    if (entries_.empty() || cpu_va < 0x100000ull || !BloomTest(cpu_va_bloom_, cpu_va)) return out;
+    if (entries_.empty() || cpu_va < 0x100000ull || !BloomMayContain(cpu_va_bloom_, cpu_va)) return out;
 
     int best_vol_primary = -1;
     bool best_vol_primary_fmt = false;

@@ -6,10 +6,36 @@
 #include "gpu/tegra_swizzle.h"
 #include "gpu/vk_context.h"
 
+#include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
 namespace mariachii::gpu {
+
+// The live render targets can fill 4,096 slots. Keep eight filter bits per
+// slot for scans over that set and use the smaller filters for the other pools.
+inline constexpr size_t kRtBloomWords = 512;
+
+template <size_t Words>
+inline void BloomInsert(uint64_t (&bloom)[Words], uint64_t va) {
+    static_assert(std::has_single_bit(Words));
+    constexpr uint32_t mask = Words * 64u - 1u;
+    const uint32_t h1 = static_cast<uint32_t>((va >> 12) ^ (va >> 24)) & mask;
+    const uint32_t h2 = static_cast<uint32_t>(((va >> 8) * 2654435761ull) >> 20) & mask;
+    bloom[h1 >> 6] |= (1ull << (h1 & 63u));
+    bloom[h2 >> 6] |= (1ull << (h2 & 63u));
+}
+
+template <size_t Words>
+inline bool BloomMayContain(const uint64_t (&bloom)[Words], uint64_t va) {
+    static_assert(std::has_single_bit(Words));
+    constexpr uint32_t mask = Words * 64u - 1u;
+    const uint32_t h1 = static_cast<uint32_t>((va >> 12) ^ (va >> 24)) & mask;
+    if (((bloom[h1 >> 6] >> (h1 & 63u)) & 1ull) == 0ull) return false;
+    const uint32_t h2 = static_cast<uint32_t>(((va >> 8) * 2654435761ull) >> 20) & mask;
+    return ((bloom[h2 >> 6] >> (h2 & 63u)) & 1ull) != 0ull;
+}
 
 enum class SurfaceKind : uint8_t {
     Rt = 0,
@@ -189,22 +215,9 @@ public:
     const std::vector<Entry>& Entries() const { return entries_; }
 
 private:
-    static inline void BloomAdd(uint64_t bloom[64], uint64_t va) {
-        const uint32_t h1 = static_cast<uint32_t>(((va >> 12) ^ (va >> 24)) & 4095u);
-        const uint32_t h2 = static_cast<uint32_t>(((va >> 8) * 2654435761ull) >> 20) & 4095u;
-        bloom[h1 >> 6] |= (1ull << (h1 & 63u));
-        bloom[h2 >> 6] |= (1ull << (h2 & 63u));
-    }
-    static inline bool BloomTest(const uint64_t bloom[64], uint64_t va) {
-        const uint32_t h1 = static_cast<uint32_t>(((va >> 12) ^ (va >> 24)) & 4095u);
-        if (((bloom[h1 >> 6] >> (h1 & 63u)) & 1ull) == 0ull) return false;
-        const uint32_t h2 = static_cast<uint32_t>(((va >> 8) * 2654435761ull) >> 20) & 4095u;
-        return ((bloom[h2 >> 6] >> (h2 & 63u)) & 1ull) != 0ull;
-    }
-
     std::vector<Entry> entries_;
     uint64_t va_bloom_[64]{};
-    uint64_t cpu_va_bloom_[64]{};
+    uint64_t cpu_va_bloom_[kRtBloomWords]{};
     uint64_t min_va_ = 0;
     uint64_t max_end_ = 0;
     bool has_cpu_va_ = false;

@@ -3193,8 +3193,8 @@ void ParallelRecorder::RunWorkerResolveTextures(Worker& w) {
                 if (l_tic_pool_va == 0ull) l_tic_pool_va = tic_pool_key;
                 const bool use_l_tic = (tic_pool_key == l_tic_pool_va);
                 const uint32_t tic_key = tic_idx | ((b.tex_type == 3u) ? (1u << 20) : 0u);
-                const uint32_t ts = (tic_idx ^ ((b.tex_type == 3u) ? (kWorkerTicSlots >> 1) : 0u)) & (kWorkerTicSlots - 1u);
-                const uint32_t shs = (tic_idx ^ ((b.tex_type == 3u) ? (kSharedTicSlots >> 1) : 0u)) & (kSharedTicSlots - 1u);
+                const uint32_t ts = ComputeTicSlot<kWorkerTicSlots>(tic_key);
+                const uint32_t shs = ComputeTicSlot<kSharedTicSlots>(tic_key);
                 auto publish_tic = [&](const CachedTexture* tex_p, uint8_t live_f) {
                     if (use_l_tic) l_tic[ts] = {tic_key, (epoch << 1) | (live_f & 1u), tex_p};
                     if (s_tic != nullptr) {

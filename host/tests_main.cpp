@@ -2847,6 +2847,19 @@ void TestImageRegistryAndGob() {
         CHECK(GobPaddedDimScore(512u, 333u, 336u, 336u, 1u) >= 256u,
               "1-bpp 512x333 RT falsely matched 336x336 TIC beyond 64-px GOB width");
 
+        // A busy RT pool should still reject most disjoint 64 KiB pages before a full scan.
+        {
+            uint64_t bloom[kRtBloomWords]{};
+            constexpr uint32_t count = 3072;
+            for (uint32_t i = 0; i < count; ++i) BloomInsert(bloom, (0x10000ull + i) << 16);
+            uint32_t false_hits = 0;
+            for (uint32_t i = 0; i < count; ++i) {
+                CHECK(BloomMayContain(bloom, (0x10000ull + i) << 16), "missing live RT page %u", i);
+                false_hits += BloomMayContain(bloom, (0x20000ull + i) << 16);
+            }
+            CHECK(false_hits < count / 2, "RT filter saturated with %u false hits", false_hits);
+        }
+
         // Dual-mapped GMMU CPU-VA alias lookup (ImageRegistry::HasAnyCpuVa + FindByCpuVa)
         // and TegraIntraGobOffset <-> DeswizzleBlockLinear bit-exact parity for 256x3 RGBA32F (bh=1).
         {
@@ -3832,6 +3845,21 @@ void TestBareComputeSsbosAndDescriptorArrays() {
         DescriptorBindingSpec ssbo{};
         ssbo.type = 1u; ssbo.count = 1u; ssbo.cbuf_offset = 0x100u;
         CHECK(shader::DescriptorBindingCbufSpanBytes(ssbo) == 16u, "SSBO span=16");
+    }
+    // 7. A second sweep of a strided descriptor array should still hit the first sweep's entries.
+    {
+        std::array<uint32_t, gpu::kComputeTicSlots> slots{};
+        std::array<uint32_t, 8192u> shared{};
+        for (uint32_t i = 0; i < 32u; ++i) {
+            const uint32_t key = 1u + i * 2048u;
+            slots[gpu::ComputeTicSlot(key)] = key;
+            shared[gpu::ComputeTicSlot<shared.size()>(key)] = key;
+        }
+        for (uint32_t i = 0; i < 32u; ++i) {
+            const uint32_t key = 1u + i * 2048u;
+            CHECK(slots[gpu::ComputeTicSlot(key)] == key, "strided compute TIC %u evicted", key);
+            CHECK(shared[gpu::ComputeTicSlot<shared.size()>(key)] == key, "strided shared TIC %u evicted", key);
+        }
     }
     std::printf("  PASS\n");
 }

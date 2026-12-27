@@ -6,6 +6,8 @@
 #include "gpu/parallel_recorder.h"
 #include "gpu/tegra_regs.h"
 
+#include <bit>
+
 namespace mariachii::gpu {
 
 inline size_t AlignUp(size_t val, size_t align) {
@@ -135,6 +137,16 @@ inline uint32_t ClampTexelBufferRange(uint32_t avail_sz, uint32_t byte_size, uin
     uint32_t eff = (avail_sz < byte_size) ? avail_sz : byte_size;
     if (bpp > 1u) eff -= (eff % bpp);
     return (eff > 0u) ? eff : (bpp > 0u ? bpp : 16u);
+}
+
+inline constexpr uint32_t kComputeTicSlots = 2048u;
+
+template <uint32_t Slots = kComputeTicSlots>
+inline constexpr uint32_t ComputeTicSlot(uint32_t key) {
+    static_assert(Slots > 1u && std::has_single_bit(Slots));
+    // Descriptor arrays often repeat the same low index bits. Use the high
+    // bits of the product so strided indices spread across the table.
+    return (key * 0x9e3779b9u) >> (32u - std::countr_zero(Slots));
 }
 
 // Immutable per-frame TIC/TSC pool snapshot view published strictly for the duration of

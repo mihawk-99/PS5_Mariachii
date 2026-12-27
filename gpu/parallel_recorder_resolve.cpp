@@ -7605,7 +7605,7 @@ void ParallelRecorder::ResolveComputeDispatches(const uint8_t* fastmem_base,
     static constexpr uint32_t kCsSsboSets = 4096u;
     static CsSsboSlot s_cs_ssbo[kCsSsboSets][2];
     static uint8_t s_cs_ssbo_rr[kCsSsboSets];
-    static CsTicSlot s_cs_tic[2048];
+    static CsTicSlot s_cs_tic[kComputeTicSlots];
     static uint32_t s_cs_epoch = 0;
     static uint32_t s_cs_tic_epoch = 0;
     if (++s_cs_epoch == 0u) {
@@ -9864,8 +9864,7 @@ void ParallelRecorder::ResolveComputeDispatches(const uint8_t* fastmem_base,
                 };
                 const uint32_t cs_tic_key =
                     tic_idx | ((b.tex_type == 3u) ? (1u << 20) : 0u) | ((b.type == 3u) ? (1u << 21) : 0u);
-                const uint32_t cs_tslot =
-                    (tic_idx ^ ((b.tex_type == 3u) ? 1024u : 0u) ^ ((b.type == 3u) ? 512u : 0u)) & 2047u;
+                const uint32_t cs_tslot = ComputeTicSlot(cs_tic_key);
                 if ((b.type == 2u || b.type == 3u) &&
                     s_cs_tic[cs_tslot].epoch == s_cs_tic_epoch &&
                     s_cs_tic[cs_tslot].pool_va == cs_tic_pool_key &&

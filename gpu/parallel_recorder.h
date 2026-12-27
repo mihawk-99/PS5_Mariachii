@@ -2478,7 +2478,7 @@ private:
     uint32_t rt_pool_active_ = 0;
     uint16_t rt_live_slots_[kMaxRtSlots]{};
     uint32_t rt_live_count_ = 0;
-    uint64_t rt_va_bloom_[64]{};
+    uint64_t rt_va_bloom_[kRtBloomWords]{};
     uint64_t vol_va_bloom_[64]{};
     uint64_t depth_va_bloom_[64]{};
     uint64_t frame_mrt_promote_bloom_[64]{};
@@ -2487,18 +2487,6 @@ private:
     std::vector<uint8_t> pass_self_sample_rt_;
     std::vector<uint16_t> pass_self_scratch_slots_;
     std::vector<uint32_t> pass_first_self_sample_draw_;
-    static inline void BloomInsert(uint64_t bloom[64], uint64_t va) {
-        const uint32_t h1 = static_cast<uint32_t>(((va >> 12) ^ (va >> 24)) & 4095u);
-        const uint32_t h2 = static_cast<uint32_t>(((va >> 8) * 2654435761ull) >> 20) & 4095u;
-        bloom[h1 >> 6] |= (1ull << (h1 & 63u));
-        bloom[h2 >> 6] |= (1ull << (h2 & 63u));
-    }
-    static inline bool BloomMayContain(const uint64_t bloom[64], uint64_t va) {
-        const uint32_t h1 = static_cast<uint32_t>(((va >> 12) ^ (va >> 24)) & 4095u);
-        if (((bloom[h1 >> 6] >> (h1 & 63u)) & 1ull) == 0ull) return false;
-        const uint32_t h2 = static_cast<uint32_t>(((va >> 8) * 2654435761ull) >> 20) & 4095u;
-        return ((bloom[h2 >> 6] >> (h2 & 63u)) & 1ull) != 0ull;
-    }
     static inline void GwBloomInsert(uint64_t bloom[kRecGwBloomWords], uint64_t va) {
         const uint32_t h1 = static_cast<uint32_t>(((va >> 16) ^ (va >> 28)) & 65535u);
         const uint32_t h2 = static_cast<uint32_t>(((va >> 12) * 2654435761ull) >> 17) & 65535u;
