@@ -10,17 +10,28 @@ struct Vertex {
 
 layout(std430, set = 0, binding = 0) buffer OutBuf {
     uint indirect_cmd[4];
-    uint pad[12];
+    coherent uint vertex_count[4];
+    coherent uint instance_count[4];
+    uint pad[4];
     Vertex verts[24];
 } out_buf;
 
 void main() {
-    uint q = gl_GlobalInvocationID.x;
-    if (q >= 4u) return;
+    uint q = gl_LocalInvocationID.x;
 
+    // Both guarded writes must reach the even lanes only. Read across
+    // lanes so a missing or unconditional store suppresses the test draw.
+    out_buf.vertex_count[q] = 0u;
+    out_buf.instance_count[q] = 0u;
+    if ((q & 1u) == 0u) {
+        out_buf.vertex_count[q] = 24u;
+        out_buf.instance_count[q] = 1u;
+    }
+    memoryBarrierBuffer();
+    barrier();
     if (q == 0u) {
-        out_buf.indirect_cmd[0] = 24u; // vertexCount
-        out_buf.indirect_cmd[1] = 1u;  // instanceCount
+        out_buf.indirect_cmd[0] = out_buf.vertex_count[2] == 24u && out_buf.vertex_count[3] == 0u ? 24u : 0u;
+        out_buf.indirect_cmd[1] = out_buf.instance_count[2] == 1u && out_buf.instance_count[3] == 0u ? 1u : 0u;
         out_buf.indirect_cmd[2] = 0u;  // firstVertex
         out_buf.indirect_cmd[3] = 0u;  // firstInstance
     }

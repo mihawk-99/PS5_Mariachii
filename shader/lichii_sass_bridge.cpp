@@ -8,6 +8,7 @@
 #include "platform/ps5/log.h"
 #include "platform/ps5/clock.h"
 
+#include "common/container/unordered_map.h"
 #include "shader_recompiler/backend/bindings.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/environment.h"
@@ -17,6 +18,7 @@
 #include "shader_recompiler/frontend/ampere/program_capture.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/frontend/maxwell/control_flow.h"
+#include "shader_recompiler/frontend/maxwell/decode.h"
 #include "shader_recompiler/frontend/maxwell/translate_program.h"
 #include "shader_recompiler/host_translate_info.h"
 #include "shader_recompiler/ir_opt/passes.h"
@@ -949,6 +951,86 @@ static CapturedAmpereStage CaptureAmpereStage(const uint8_t* fastmem_base, uint6
     return cap;
 }
 
+// Straight-line predication expands to a separate branch per instruction.
+// Only extend through instructions whose Maxwell translations cannot write
+// predicates. Flag writes are independent of a plain predicate test.
+static bool PreservesPredicate(Shader::Maxwell::Opcode op) {
+    using Shader::Maxwell::Opcode;
+    switch (op) {
+    case Opcode::IADD_reg:
+    case Opcode::IADD32I:
+    case Opcode::ISCADD_reg:
+    case Opcode::IMAD_reg:
+    case Opcode::XMAD_reg:
+    case Opcode::XMAD_imm:
+    case Opcode::MOV_reg:
+    case Opcode::MOV32I:
+    case Opcode::MOV_cbuf:
+    case Opcode::LDG:
+    case Opcode::LDS:
+    case Opcode::STG:
+    case Opcode::STL:
+    case Opcode::STS:
+    case Opcode::SHL_imm:
+    case Opcode::SHR_imm:
+    case Opcode::LOP32I:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool IsPredicatedInstruction(const Shader::Maxwell::Flow::Block& guard) {
+    using Shader::Maxwell::Flow::EndClass;
+    if (!guard.begin.IsVirtual() || guard.end != guard.begin || guard.end_class != EndClass::Branch ||
+        guard.cond.GetFlowTest() != Shader::IR::FlowTest::T ||
+        guard.cond.GetPred().first == Shader::IR::Pred::PT || !guard.branch_true || !guard.branch_false)
+        return false;
+    const auto& body = *guard.branch_true;
+    return !body.begin.IsVirtual() && body.begin.Virtual() == guard.begin && body.end == body.begin + 1 &&
+           body.end_class == EndClass::Branch && body.cond == Shader::IR::Condition{true} &&
+           !body.branch_false && body.branch_true == guard.branch_false;
+}
+
+static void MergePredicatedInstructions(Shader::Maxwell::Flow::CFG& cfg, MariachiiShaderEnv& env) {
+    using Shader::Maxwell::Flow::Block;
+    for (auto& fn : cfg.Functions()) {
+        // Wait until all branch targets are known. Any other entry into a
+        // guard or its body must still be able to start at that instruction.
+        Common::unordered_map<const Block*, uint32_t> incoming;
+        incoming.reserve(fn.blocks.size());
+        for (const auto& b : fn.blocks) {
+            if (b.branch_true) ++incoming[b.branch_true];
+            if (b.branch_false) ++incoming[b.branch_false];
+            if (b.return_block) ++incoming[b.return_block];
+            for (const auto& edge : b.indirect_branches) ++incoming[edge.block];
+            if (b.begin == fn.entrypoint || b.begin == fn.entrypoint.Virtual()) ++incoming[&b];
+        }
+        for (auto& guard : fn.blocks) {
+            if (!IsPredicatedInstruction(guard) || incoming[guard.branch_true] != 1) continue;
+            auto& body = *guard.branch_true;
+            auto last = body.begin;
+            for (;;) {
+                auto* next = guard.branch_false;
+                if (next->begin != body.end.Virtual() || next->cond != guard.cond ||
+                    !IsPredicatedInstruction(*next) || incoming[next] != 2 ||
+                    incoming[next->branch_true] != 1 ||
+                    !PreservesPredicate(Shader::Maxwell::Decode(env.ReadInstruction(last.Offset()))))
+                    break;
+
+                // Both incoming edges move together. The next join retains
+                // its predecessor count, and memory operations stay guarded.
+                auto* tail = next->branch_true;
+                last = tail->begin;
+                body.end = tail->end;
+                guard.branch_false = body.branch_true = next->branch_false;
+                fn.blocks.erase(fn.blocks.iterator_to(*tail));
+                fn.blocks.erase(fn.blocks.iterator_to(*next));
+            }
+        }
+    }
+}
+
 struct TranslatedStage {
     Shader::ObjectPool<Shader::IR::Inst> inst_pool{8192};
     Shader::ObjectPool<Shader::IR::Block> block_pool{256};
@@ -1101,6 +1183,7 @@ static bool TranslateStage(std::optional<TranslatedStage>& ir, Switch2SpirvOutpu
         host_info.support_byte_addressed_r16 = true;
 
         Shader::Maxwell::Flow::CFG cfg(env, flow_block_pool, Shader::Maxwell::Location{env.StartAddress()});
+        if (is_compute) MergePredicatedInstructions(cfg, env);
         ir.emplace();
         ir->program = Shader::Maxwell::TranslateProgram(ir->inst_pool, ir->block_pool, env, cfg, host_info);
         ir->env_cbuf_mask = env.ReadCbufMask();

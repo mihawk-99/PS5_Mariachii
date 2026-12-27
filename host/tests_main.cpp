@@ -1822,6 +1822,152 @@ void TestPhase2ShaderRecompilerPorts() {
     constexpr Instruction kExit{{0x0000794du, 0u, 0x03800000u, 0u}};
     constexpr Instruction kNop{{0x00007918u, 0u, 0u, 0u}};
 
+    // Exit setup leaves R0 live until the body overwrites it. Both inputs
+    // of an immediate funnel shift must still be checked before the write.
+    {
+        std::array code{
+            Instruction{{0x734eu, 0, 0, 0}}, Instruction{{0x37802u, 112, 0xf00u, 0}},
+            Instruction{{0x7210u, 3, 0x07f1e0ffu, 0}}, Instruction{{0x01017210u, 255, 0x007fe4ffu, 0}},
+            Instruction{{0x7357u, 0, 0, 0}}, Instruction{{0xff007819u, 8, 0x00011609u, 0}},
+            kExit, Instruction{{0x00ff7324u, 255, 0, 0}}, Instruction{{0x7957u, 0, 0, 0}}, kExit,
+        };
+        CHECK(static_cast<bool>(LowerToMaxwell(code, true)), "GS shift overwriting exit state");
+        code[5].words[2] = 0x00011601u;
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(code), "GS shift reading live R1");
+        code[5].words[2] = 0x00011609u;
+        code[5].words[2] = 0x00011603u;
+        // R3 is initialized by an ordinary MOV of the handler offset. Keep
+        // the immediate even when the body reads it before any replacement.
+        const auto target = LowerToMaxwell(code, true);
+        CHECK(target && !target.instructions.empty() &&
+                  target.instructions.front() == (0x010000000007f003ull | (uint64_t{112} << 20)),
+              "GS setup preserves the handler offset read by the shift");
+        code[5].words[2] = 0x00011600u;
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(code), "GS shift reading live R0");
+
+        // An extended add can read either carry input before replacing R0.
+        code[5] = Instruction{{0xff007a10u, 0x800u, 0x00ffe4ffu, 0}};
+        CHECK(static_cast<bool>(LowerToMaxwell(code, true)), "GS constant add with independent carry");
+        code[5].words[2] &= ~(1u << 23);
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(code), "GS add reading first live carry");
+        std::vector<Instruction> chain(code.begin(), code.end());
+        chain[1].words[1] += 16;
+        chain.insert(chain.begin() + 5, Instruction{{0x07087210u, 9u, 0x07f1e0ffu, 0}});
+        CHECK(static_cast<bool>(LowerToMaxwell(chain, true)), "GS add reading a replaced carry");
+        auto saved = chain;
+        saved[1].words[1] += 32;
+        saved.insert(saved.begin() + 7, {Instruction{{0x17802u, 0, 0xf00u, 0}},
+                                         Instruction{{0xff047803u, 4, 0, 0}}});
+        CHECK(static_cast<bool>(LowerToMaxwell(saved, true)), "GS predicate save after replacing R0, R1 and P0");
+        saved[1].words[1] -= 16;
+        CHECK(!LowerToMaxwell(saved, true), "GS invalid handler offset is still rejected");
+        // BRA may skip the R1 write. Both paths must replace R0 before exit.
+        auto split = chain;
+        split[1].words[1] += 32;
+        split.insert(split.begin() + 6, {Instruction{{0x8947u, 16, 0x03800000u, 0}},
+                                         Instruction{{0x17802u, 0, 0xf00u, 0}}});
+        CHECK(static_cast<bool>(LowerToMaxwell(split, true)), "GS forward branch with independent paths");
+        split[8].words[0] = 0x01007a10u;
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(split), "GS branch skips the R1 definition");
+        split[8].words[0] = 0xff007a10u;
+        split[6].words[1] = 32;
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(split), "GS branch skips the R0 definition");
+        split[6].words[1] = 16;
+        split[5].words[0] = 0x07081210u;
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(split), "GS branch reads the original predicate");
+
+        // IMNMX reads its register operand before overwriting it.
+        split[5].words[0] = 0x07087210u;
+        split[6].words[1] = 32;
+        split.insert(split.begin() + 8, Instruction{{0xff017217u, 1, 0x07800200u, 0}});
+        split[1].words[1] += 16;
+        CHECK(static_cast<bool>(LowerToMaxwell(split, true)), "GS min/max after R1 definition");
+        split[8].words[1] = 0;
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(split), "GS min/max reads live R0 in b");
+        split[8] = Instruction{{0x00017817u, 1, 0x03800200u, 0}};
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(split), "GS immediate min/max reads live R0 in a");
+        split[8].words[0] = 0xff017817u;
+        CHECK(static_cast<bool>(LowerToMaxwell(split, true)), "GS immediate min/max has no b register");
+
+        // I2FP reads operand b. The unused a field must not count as a read of R0.
+        split[6].words[1] = 16;
+        split[8] = Instruction{{0x00067245u, 118, 0x00201000u, 0}};
+        CHECK(static_cast<bool>(LowerToMaxwell(split, true)), "GS conversion with independent source");
+        split[8].words[1] = 1;
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(split), "GS conversion reads R1 on the taken path");
+        split[8].words[0] = 0x00067845u;
+        CHECK(static_cast<bool>(LowerToMaxwell(split, true)), "GS immediate conversion ignores the register bank");
+
+        // A reciprocal uses Rb even if the destination is the same register.
+        split[8] = Instruction{{0x00087308u, 8, 0x1000u, 0}};
+        CHECK(static_cast<bool>(LowerToMaxwell(split, true)), "GS reciprocal with independent Rb");
+        split[8].words[1] = 1;
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(split), "GS reciprocal reads skipped R1");
+        split[8].words[0] = 0x00087908u;
+        CHECK(static_cast<bool>(LowerToMaxwell(split, true)), "GS immediate reciprocal has no register source");
+
+        // FP arithmetic must read all its register inputs before replacing Rd.
+        split[8] = Instruction{{0x07017220u, 9u, 0x00400000u, 0}};
+        CHECK(static_cast<bool>(LowerToMaxwell(split, true)), "GS multiply with independent inputs");
+        split[8].words[1] = 1;
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(split), "GS multiply reads skipped R1");
+        split[8].words[0] = 0x00017820u;
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(split), "GS immediate multiply reads live R0");
+        split[8].words[0] = 0x07017821u;
+        split[8].words[2] = 0;
+        CHECK(static_cast<bool>(LowerToMaxwell(split, true)), "GS immediate add ignores Rb");
+        split[8] = Instruction{{0x07017223u, 9u, 6u, 0}};
+        CHECK(static_cast<bool>(LowerToMaxwell(split, true)), "GS multiply-add with independent inputs");
+        split[8].words[2] = 1;
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(split), "GS multiply-add reads skipped R1 in Rc");
+
+        // SEL, FSEL and min/max share two value operands and a selector.
+        split[8] = Instruction{{0xff077807u, 1, 0x04000000u, 0}};
+        CHECK(static_cast<bool>(LowerToMaxwell(split, true)), "GS select with replaced predicate and literal");
+        split[8].words[0] = 0xff077208u;
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(split), "GS floating select reads skipped R1");
+        split[8].words[1] = 8;
+        CHECK(static_cast<bool>(LowerToMaxwell(split, true)), "GS floating select with independent inputs");
+        split[8].words[0] = 0xff077209u;
+        CHECK(static_cast<bool>(LowerToMaxwell(split, true)), "GS floating min/max with independent inputs");
+        auto select = code;
+        select[5] = Instruction{{0xff007807u, 1, 0x04000000u, 0}};
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(select), "GS select reads original P0 even when negated");
+        select[5].words[2] = 0x03800000u;
+        CHECK(static_cast<bool>(LowerToMaxwell(select, true)), "GS select replaces R0 with independent inputs");
+
+        // A floating comparison can replace P0 before the branch.
+        split[5] = Instruction{{0x0700720bu, 9u, 0x03f02000u, 0}};
+        CHECK(static_cast<bool>(LowerToMaxwell(split, true)), "GS float comparison replaces branch predicate");
+        split[5].words[1] = 0;
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(split), "GS float comparison reads original R0");
+
+        chain[5].words[0] = 0x07081210u;
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(chain), "conditional write leaves exit carry live");
+        code[5].words[2] = 0x00ff04ffu;
+        CHECK(!Shader::Ampere::AnalyzeGeometryExit(code), "GS add reading second live carry");
+    }
+    {
+        // TEX with a uniform handle and a three-coordinate sample takes
+        // the third coordinate from Rb, even when it overlaps the UR bank.
+        constexpr Instruction sample{{0x08087f60u, 0x500004e7u, 0x089e0712u, 0}};
+        const auto tex = LowerToMaxwell(std::array{sample, kExit});
+        CHECK(static_cast<bool>(tex), "TEX uniform handle with high Rb");
+        const auto shadow = Shader::Ampere::PrepareRegisterPressure(sample, 216);
+        CHECK(shadow.valid && shadow.instruction.Bits(32, 8) < 216 &&
+              shadow.instruction.Bits(40, 6) == 4 && !shadow.prefix.empty() && !shadow.suffix.empty(),
+              "TEX must shadow the coordinate and preserve the uniform handle");
+        auto vector = sample;
+        vector.words[1] &= ~(1u << 28);
+        const auto unpacked = Shader::Ampere::PrepareRegisterPressure(vector, 216);
+        CHECK(unpacked.valid && unpacked.prefix.empty() && unpacked.suffix.empty(),
+              "TEX must ignore an unused Rb when Ra contains all coordinates");
+        auto invalid = sample;
+        invalid.words[0] = 0xfe087f60u;
+        CHECK(!Shader::Ampere::PrepareRegisterPressure(invalid, 216).valid,
+              "TEX coordinate pair cannot extend into the zero register");
+    }
+
     // #3340: AL2P R16, R7, 0xbc + ALD.PHYS + AST.PHYS
     {
         constexpr Instruction kAl2p{{0x07107920u, 0x0000bc00u, 0u, 0x000e3000u}};
@@ -1930,6 +2076,85 @@ void TestPhase2ShaderRecompilerPorts() {
                 std::string serr;
                 CHECK(ValidateSpirv(out.spirv, &serr), "SM86 Phase 2 SPIR-V invalid: %s", serr.c_str());
             }
+            // A pair of predicated moves should need just one selection. Keep the
+            // stores live, including when a branch enters at the second move.
+            {
+                constexpr Instruction tid{{0x00007919u, 0, 0x2100u, 0}};       // S2R R0, SR_TID.X
+                constexpr Instruction test{{0x0000720cu, 255, 0x03f02000u, 0}}; // P0 = R0 == 0
+                constexpr Instruction first{{0x00010802u, 42, 0xf00u, 0}};    // @P0 MOV R1, 42
+                constexpr Instruction second{{0x00020802u, 27, 0xf00u, 0}};   // @P0 MOV R2, 27
+                constexpr Instruction inverse{{0x00028802u, 27, 0xf00u, 0}};  // @!P0 MOV R2, 27
+                constexpr Instruction reset{{0x0000020cu, 255, 0x03f05000u, 0}}; // @P0 P0 = R0 != 0
+                constexpr Instruction skip{{0x00000947u, 16, 0x03800000u, 0}}; // @P0 BRA +16
+                constexpr Instruction store1{{0xff007388u, 1, 0x800u, 0}};
+                constexpr Instruction store2{{0xff007388u, 0x402u, 0x800u, 0}};
+                uint64_t va = kCsVa + 0x20000;
+                auto check = [&](const auto& code, size_t expected, size_t expected_mul = 0) {
+                    va += 0x1000;
+                    std::memcpy(fm + va, code.data(), sizeof(code));
+                    auto ctx = env;
+                    ctx.shared_mem_size = 8;
+                    const auto result = shader::CompileSwitch2ComputeToSpirv(fm, va, va, &ctx);
+                    std::string err;
+                    const auto& words = result.spirv;
+                    const bool valid = result.ok && ValidateSpirv(words, &err);
+                    CHECK(valid, "Predicated compute shader failed: %s %s", result.error, err.c_str());
+                    if (!valid) return;
+                    size_t selections = 0, stores = 0, multiplies = 0;
+                    for (size_t i = 5; i < words.size(); i += words[i] >> 16) {
+                        const auto op = static_cast<uint16_t>(words[i]);
+                        selections += op == shader::SpirvBuilder::OpSelectionMerge;
+                        stores += op == shader::SpirvBuilder::OpStore;
+                        multiplies += op == shader::SpirvBuilder::OpIMul;
+                    }
+                    CHECK(multiplies == expected_mul, "Expected %zu integer multiplies, got %zu", expected_mul, multiplies);
+                    CHECK(selections == expected && stores == 2,
+                          "Expected %zu selections and two stores, got %zu and %zu", expected, selections, stores);
+                };
+                check(std::array{tid, test, first, second, store1, store2, kExit}, 1);
+                check(std::array{tid, test, first, inverse, store1, store2, kExit}, 2);
+                check(std::array{tid, test, first, reset, second, store1, store2, kExit}, 2);
+                check(std::array{tid, test, skip, first, second, store1, store2, kExit}, 3);
+                constexpr Instruction write0{{0xff000388u, 0, 0x800u, 0}};     // @P0 STS [RZ], R0
+                constexpr Instruction write4{{0xff000388u, 0x400u, 0x800u, 0}}; // @P0 STS [RZ+4], R0
+                check(std::array{tid, test, write0, write4, kExit}, 1);
+                // R1 = R0 * R0 + R0 and R2 = (R1 << 31) + R0, both guarded by P0.
+                constexpr Instruction product{{0x00010224u, 0, 0x078e0200u, 0}};
+                constexpr Instruction scaled{{0x01020824u, 0x80000000u, 0x078e0200u, 0}};
+                check(std::array{tid, test, product, scaled, store1, store2, kExit}, 1, 1);
+
+                // A direct uniform base plus a lane offset must keep the unaligned low bits.
+                constexpr Instruction base{{0xff047ab9u, 0x100u << 6, 0xa00u, 0}};
+                constexpr Instruction load{{0x00017981u, 0x404u, 0x081e8900u, 0}};
+                uint64_t cb[64]{};
+                cb[32] = kCsVa + 0x8000cu;
+                for (uint32_t mask : {7u, 0x1807u}) {
+                    const Instruction shuffle{{0x00027f89u, (7u << 21) | (mask << 8), 0xe0000u, 0}};
+                    const std::array code{tid, base, load, shuffle, store1, store2, kExit};
+                    va += 0x1000;
+                    std::memcpy(fm + va, code.data(), sizeof(code));
+                    auto ctx = env;
+                    ctx.shared_mem_size = 8;
+                    ctx.cbuf_ptrs[0][0] = reinterpret_cast<const uint8_t*>(cb);
+                    ctx.cbuf_sizes[0][0] = sizeof(cb);
+                    const auto cs = shader::CompileSwitch2ComputeToSpirv(fm, va, va, &ctx);
+                    std::string err;
+                    const bool valid = cs.ok && ValidateSpirv(cs.spirv, &err);
+                    CHECK(valid, "Offset and shuffle shader failed: %s %s", cs.error, err.c_str());
+                    if (!valid) continue;
+                    size_t subs = 0, checks = 0, stores = 0;
+                    for (size_t i = 5; i < cs.spirv.size(); i += cs.spirv[i] >> 16) {
+                        const auto op = static_cast<spv::Op>(cs.spirv[i] & 0xffffu);
+                        subs += op == spv::Op::OpISub;
+                        checks += op == spv::Op::OpSLessThanEqual;
+                        stores += op == spv::Op::OpStore;
+                    }
+                    CHECK(cs.bindings.size() == 2 && stores == 2, "Missing storage load or output");
+                    CHECK(subs == 0, "Redundant storage base subtraction");
+                    CHECK(checks == (mask == 7u ? 0u : 1u), "Unexpected shuffle check for mask %#x", mask);
+                }
+            }
+
             // Verify SM86 WARPSYNC (0x948/0x348), BSYNC (0x941), and BREAK (0x942) barrier lowering:
             // - WARPSYNC emits BAR.SYNC 0 in single-warp compute mode without explicit BAR.SYNC, no-op otherwise.
             // - BSYNC emits BAR.SYNC 0 in single-warp compute mode when shared memory is accessed and no explicit
