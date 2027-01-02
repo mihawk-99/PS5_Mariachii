@@ -10,7 +10,7 @@
 
 ## What changes for users?
 
-Describe the problem, the change, and how you verified it (include host test results and PS5 console model + before/after measurements where applicable). Use synthetic examples or software you have permission to share. Leave private paths, game files, keys, and captures out of the pull request.
+Describe the problem, the root cause, and what you verified locally (and clearly note any Linux/Vulkan/PS5 checks that need maintainer verification during review). Use synthetic examples or software you have permission to share. Leave private paths, game files, keys, and captures out of the pull request.
 
 ## Source and permissions
 

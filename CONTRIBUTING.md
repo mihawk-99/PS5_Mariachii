@@ -52,28 +52,57 @@ A pull request is closed immediately if it violates any of the following:
 
 ---
 
-## 4. Required Verification Gate (No Proof, No Merge)
+## 4. Verification Expectations (Contributor vs. Maintainer Gate)
 
-Include exact command output and measurements in your PR:
+External contributors do **not** need Mihawk's local PS5 toolchain, private QA capture banks, or Linux GPU setup to open a high-quality pull request.
 
-1. **Host Build & Test Suite (0 warnings, 100% pass):**
+### A. Required From Every Contributor (Works on Any OS From a Plain `git clone`)
+
+1. **AI Provenance + Clear Root Cause:** Include the AI Authorship Declaration above and explain the root cause, invariant, and exact change.
+2. **Lightweight Repository Checks (Python 3 only):**
    ```bash
-   cmake -S host -B build-host -G Ninja
-   cmake --build build-host -j4
-   ctest --test-dir build-host --output-on-failure
-   ```
-2. **Permanent Regression Coverage:** Every root-cause bug fix must include a permanent synthetic host unit/fuzz test (`host/`) or open-source `.nro` conformance test (`tests/ounce/`).
-3. **PS5 Public Build (0 warnings):**
-   ```bash
-   MARIACHII_PUBLIC_BUILD=1 ./tools/build.sh
-   ```
-4. **Packaging & Shader Hygiene:**
-   ```bash
+   python3 -B tools/check_modularity.py
    python3 -B tools/test_package_source.py
-   python3 tools/build_gpu_shaders.py --check   # required when modifying GPU shaders
+   python3 tools/build_gpu_shaders.py --check   # only if modifying embedded GPU shaders
    ```
-   Update `tools/release-inputs.tsv` whenever adding or modifying tracked release inputs.
-5. **Hardware Evidence (Performance & Graphics PRs):** State the exact console model (PS5 Fat/Slim or PS5 Pro), before-and-after frame-time stats (FPS, p50/p99, Direct Memory headroom), and consecutive-frame visual verification. Desktop guesses do not count.
+   Update `tools/release-inputs.tsv` whenever adding or removing tracked files or modifying release inputs.
+3. **Permanent Regression Test (Bug Fixes & Semantics Changes):** Add a clean synthetic unit/fuzz test under `host/` (or an open-source `.nro` conformance test under `tests/ounce/`). If you cannot run the C++ host suite locally (e.g., on Windows/macOS without WSL2), still include the test code and state honestly in the PR description what you could and could not run.
+
+### B. Recommended Local Host Build & Tests (Standalone Linux / WSL2)
+
+`host/CMakeLists.txt` works directly on a plain `git clone` with **no private `PS5_Mariachii_deps` directory**:
+
+- When `sources/` and `../PS5_Mariachii_deps` are absent, CMake automatically fetches the exact pinned `zstd`, `hexkyz/zstd`, `SPIRV-Headers`, and `stb` archives into `build-host/_deps/` (set `-DMARIACHII_HOST_FETCH_DEPS=OFF` for strictly offline builds).
+- Optional Vulkan, `SPIRV-Tools`, native UI menu, and `ounce-devkit` `.nro` test suites are auto-detected and cleanly skipped if their libraries or `.nro` binaries are not installed.
+
+Minimal system packages on Ubuntu/Debian (or WSL2):
+```bash
+sudo apt install cmake ninja-build g++ pkg-config python3 zlib1g-dev \
+    libavcodec-dev libavutil-dev libswscale-dev
+# Optional (enables Vulkan/SPIRV-Tools/UI test targets):
+sudo apt install libpng-dev libvulkan-dev spirv-tools libopus-dev \
+    libcurl4-openssl-dev libexpat1-dev libminizip-dev libfreetype-dev libfribidi-dev libssl-dev
+```
+
+Build and run (cap builds to `-j4`):
+```bash
+cmake -S host -B build-host -G Ninja
+cmake --build build-host -j4
+# Headless / no Vulkan GPU (runs all CPU, JIT, Stage-1, memory, loader, HLE & repo checks):
+ctest --test-dir build-host -LE gpu --output-on-failure
+# Full host suite (when a Vulkan GPU is available):
+ctest --test-dir build-host --output-on-failure
+```
+
+### C. Maintainer Merge Gate (Run by Maintainer During Review — Not a Blocker to Open a PR)
+
+Do **not** let missing console/local tooling stop you from opening a solid PR. The following checks from [AGENTS.md](AGENTS.md) depend on maintainer hardware or private QA banks and are verified by the maintainer before merge (if you *do* have a PS5 or `Mariachii-Source.tar.gz`, measurements are welcome!):
+
+- **PS5 Public Cross-Build (`MARIACHII_PUBLIC_BUILD=1 ./tools/build.sh`):** Requires the PS5 Payload SDK + `PS5_Mesa` toolchain (also buildable from an extracted `Mariachii-Source.tar.gz` via [docs/releasing.md](docs/releasing.md)).
+- **Private Offline QA Banks & Hardware Oracle:** `mframe_bank`, `mboot_bank`, `shader_corpus`, `$OUNCE_DEVKIT_DIR` `.nro` builds, and `PS5_Mesa` offline ACO `gfx1030` sweeps.
+- **Live PS5 Fat/Slim (`-2G 145%`) & PS5 Pro Hardware Verification:** Before/after FPS, p50/p99, Direct Memory headroom, cold-cache compile telemetry, and consecutive-frame visual verification.
+
+Simply state clearly in your PR what you verified locally and what needs maintainer Linux/PS5 verification.
 
 ---
 
